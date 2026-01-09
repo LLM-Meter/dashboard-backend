@@ -39,33 +39,27 @@ func NewMaintenanceService(db *pgxpool.Pool, config MaintenanceConfig) *Maintena
 	}
 }
 
-// Start begins the maintenance scheduler
 func (s *MaintenanceService) Start(ctx context.Context) {
 	go s.runScheduler(ctx)
 }
 
-// Stop gracefully stops the maintenance scheduler
 func (s *MaintenanceService) Stop() {
 	close(s.stopChan)
 	<-s.doneChan
 }
 
-// runScheduler runs maintenance tasks on a schedule
 func (s *MaintenanceService) runScheduler(ctx context.Context) {
 	defer close(s.doneChan)
 
-	// Check if maintenance is needed immediately on startup
 	fmt.Println(" Checking if maintenance is needed on startup...")
 	if s.checkAndRunIfNeeded(ctx) {
 		fmt.Println(" Startup maintenance check completed")
 	}
 
-	// Calculate time until next maintenance
 	nextRun := s.calculateNextMaintenanceTime()
 	fmt.Printf(" Maintenance scheduler started. Next run: %s (day: %d, hour: %d)\n",
 		nextRun.Format(time.RFC3339), s.config.MaintenanceScheduleDayOfMonth, s.config.MaintenanceScheduleHour)
 
-	// Create timer for first run
 	timer := time.NewTimer(time.Until(nextRun))
 	defer timer.Stop()
 
@@ -78,7 +72,6 @@ func (s *MaintenanceService) runScheduler(ctx context.Context) {
 			fmt.Println(" Maintenance scheduler stopping (stop signal)")
 			return
 		case <-timer.C:
-			// Run maintenance
 			fmt.Printf(" Running scheduled maintenance at %s\n", time.Now().Format(time.RFC3339))
 
 			results, err := s.RunMaintenance(ctx)
@@ -91,7 +84,6 @@ func (s *MaintenanceService) runScheduler(ctx context.Context) {
 				}
 			}
 
-			// Calculate next run and reset timer
 			nextRun = s.calculateNextMaintenanceTime()
 			fmt.Printf(" Next maintenance scheduled for: %s\n", nextRun.Format(time.RFC3339))
 			timer.Reset(time.Until(nextRun))
@@ -110,7 +102,6 @@ func (s *MaintenanceService) RunMaintenance(ctx context.Context) ([]MaintenanceR
 	}
 	results = append(results, usageEventsResults...)
 
-	// Maintenance for daily_cost_aggregations partitions
 	dailyCostResults, err := s.maintainDailyCostAggregationsPartitions(ctx, s.config.DailyCostRetentionMonths)
 	if err != nil {
 		return nil, fmt.Errorf("failed to maintain daily_cost_aggregations partitions: %w", err)
@@ -120,17 +111,14 @@ func (s *MaintenanceService) RunMaintenance(ctx context.Context) ([]MaintenanceR
 	return results, nil
 }
 
-// maintainUsageEventsPartitions manages usage_events table partitions
 func (s *MaintenanceService) maintainUsageEventsPartitions(ctx context.Context, retentionMonths int) ([]MaintenanceResult, error) {
 	var results []MaintenanceResult
 
-	// Get existing partitions
 	existingPartitions, err := s.getTablePartitions(ctx, "usage_events")
 	if err != nil {
 		return nil, err
 	}
 
-	// Delete old partitions
 	dropBeforeDate := time.Now().AddDate(0, -retentionMonths, 0)
 	deletedCount := 0
 	for _, partition := range existingPartitions {
@@ -163,7 +151,6 @@ func (s *MaintenanceService) maintainUsageEventsPartitions(ctx context.Context, 
 		})
 	}
 
-	// Create future partitions
 	currentMonth := time.Date(time.Now().Year(), time.Now().Month(), 1, 0, 0, 0, 0, time.UTC)
 
 	for i := 0; i < 3; i++ {
@@ -215,17 +202,14 @@ func (s *MaintenanceService) maintainUsageEventsPartitions(ctx context.Context, 
 	return results, nil
 }
 
-// maintainDailyCostAggregationsPartitions manages daily_cost_aggregations table partitions
 func (s *MaintenanceService) maintainDailyCostAggregationsPartitions(ctx context.Context, retentionMonths int) ([]MaintenanceResult, error) {
 	var results []MaintenanceResult
 
-	// Get existing partitions
 	existingPartitions, err := s.getTablePartitions(ctx, "daily_cost_aggregations")
 	if err != nil {
 		return nil, err
 	}
 
-	// Delete old partitions
 	dropBeforeDate := time.Now().AddDate(0, -retentionMonths, 0)
 	deletedCount := 0
 	for _, partition := range existingPartitions {
@@ -258,7 +242,6 @@ func (s *MaintenanceService) maintainDailyCostAggregationsPartitions(ctx context
 		})
 	}
 
-	// Create future partitions
 	currentMonth := time.Date(time.Now().Year(), time.Now().Month(), 1, 0, 0, 0, 0, time.UTC)
 
 	for i := 0; i < s.config.PartitionsAheadCount; i++ {

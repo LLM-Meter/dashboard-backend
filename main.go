@@ -13,6 +13,7 @@ import (
 	"github.com/LLM-Meter/dashboard-backend/config"
 	"github.com/LLM-Meter/dashboard-backend/database"
 	"github.com/LLM-Meter/dashboard-backend/handler"
+	appmiddleware "github.com/LLM-Meter/dashboard-backend/middleware"
 	"github.com/LLM-Meter/dashboard-backend/repository"
 	"github.com/LLM-Meter/dashboard-backend/service"
 	"github.com/go-chi/chi/v5"
@@ -41,6 +42,7 @@ func main() {
 		log.Fatalf("Failed to initialize River: %v", err)
 	}
 
+	customerRepo := repository.NewCustomerRepository(dbPool.Pool)
 	usageEventRepo := repository.NewUsageEventRepository(dbPool.Pool)
 	dashboardRepo := repository.NewDashboardRepository(dbPool.Pool)
 
@@ -61,9 +63,12 @@ func main() {
 		cfg.JobCreator.BatchSize,
 		cfg.JobCreator.MaxBatches,
 	)
+	customerService := service.NewCustomerService(customerRepo)
 	usageEventService := service.NewUsageEventService(usageEventRepo)
 	dashboardService := service.NewDashboardService(dashboardRepo)
 
+	authMiddleware := appmiddleware.NewAuthMiddleware(customerRepo)
+	customerHandler := handler.NewCustomerHandler(customerService)
 	usageEventHandler := handler.NewUsageEventHandler(usageEventService)
 	dashboardHandler := handler.NewDashboardHandler(dashboardService)
 
@@ -84,9 +89,19 @@ func main() {
 		w.Write([]byte(`{"status":"healthy"}`))
 	})
 
-	r.Route("/api", func(r chi.Router) {
-		r.Post("/events", usageEventHandler.CreateEvent)
-		r.Get("/dashboard/top-costs/{customer_id}/{aggregator_name}", dashboardHandler.GetTopCosts)
+	r.Route("/api/v1", func(r chi.Router) {
+		r.Post("/customers/register", customerHandler.Register)
+
+		r.Group(func(r chi.Router) {
+			r.Use(authMiddleware.Authenticate)
+
+			r.Get("/customers/me", customerHandler.GetMe)
+			r.Put("/customers/me", customerHandler.Update)
+			r.Post("/customers/regenerate-key", customerHandler.RegenerateAPIKey)
+
+			r.Post("/usage-events", usageEventHandler.CreateEvent)
+			r.Get("/dashboard/top-costs", dashboardHandler.GetTopCosts)
+		})
 	})
 
 	server := &http.Server{
@@ -140,7 +155,6 @@ func main() {
 }
 
 func initializeRiver(pool *pgxpool.Pool) (*river.Client[pgx.Tx], error) {
-	// Run River migrations first
 	migrator, err := rivermigrate.New(riverpgxv5.New(pool), nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create River migrator: %w", err)
@@ -153,12 +167,10 @@ func initializeRiver(pool *pgxpool.Pool) (*river.Client[pgx.Tx], error) {
 	}
 	log.Println("River migrations completed")
 
-	// Initialize workers
 	workers := river.NewWorkers()
 	aggregationWorker := service.NewAggregationWorker(pool)
 	river.AddWorker(workers, aggregationWorker)
 
-	// Create River client
 	riverClient, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Queues: map[string]river.QueueConfig{
 			river.QueueDefault: {MaxWorkers: 10},

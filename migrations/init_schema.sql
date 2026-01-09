@@ -16,14 +16,16 @@ CREATE TABLE IF NOT EXISTS customers (
     state VARCHAR(100),
     zip VARCHAR(20),
     country VARCHAR(100),
-    api_key VARCHAR(255) UNIQUE NOT NULL,
-    api_key_secret VARCHAR(255) NOT NULL,
-    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+    api_key_hash VARCHAR(255) UNIQUE NOT NULL,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    last_used_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_customers_api_key ON customers(api_key);
+CREATE INDEX IF NOT EXISTS idx_customers_api_key_hash ON customers(api_key_hash);
 CREATE INDEX IF NOT EXISTS idx_customers_email ON customers(email);
+CREATE INDEX IF NOT EXISTS idx_customers_is_active ON customers(is_active);
 
 -- ============================================================================
 -- 2. AGGREGATORS TABLE

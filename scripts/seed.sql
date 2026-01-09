@@ -2,11 +2,12 @@
 -- Seed Data for LLM Meter Dashboard
 -- ============================================================================
 
--- Insert test customers
-INSERT INTO customers (name, email, phone, address, city, state, zip, country, api_key, api_key_secret) VALUES
-('Acme Corporation', 'admin@acme.com', '555-0100', '123 Tech Street', 'San Francisco', 'CA', '94105', 'USA', 'acme_key_001', 'acme_secret_001'),
-('TechStart Inc', 'contact@techstart.io', '555-0101', '456 Innovation Ave', 'Austin', 'TX', '78701', 'USA', 'techstart_key_002', 'techstart_secret_002'),
-('Global Dynamics', 'info@globaldynamics.com', '555-0102', '789 Business Blvd', 'New York', 'NY', '10001', 'USA', 'global_key_003', 'global_secret_003')
+-- Insert test customers with bcrypt hashed API keys
+-- API keys: llm_acme_key_001, llm_techstart_key_002, llm_global_key_003
+INSERT INTO customers (name, email, phone, address, city, state, zip, country, api_key_hash, is_active) VALUES
+('Acme Corporation', 'admin@acme.com', '555-0100', '123 Tech Street', 'San Francisco', 'CA', '94105', 'USA', '$2a$10$YourHashedKeyHere1', true),
+('TechStart Inc', 'contact@techstart.io', '555-0101', '456 Innovation Ave', 'Austin', 'TX', '78701', 'USA', '$2a$10$YourHashedKeyHere2', true),
+('Global Dynamics', 'info@globaldynamics.com', '555-0102', '789 Business Blvd', 'New York', 'NY', '10001', 'USA', '$2a$10$YourHashedKeyHere3', true)
 ON CONFLICT (email) DO NOTHING;
 
 -- Get customer IDs (they will be auto-generated)

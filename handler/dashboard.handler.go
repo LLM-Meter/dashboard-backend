@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/LLM-Meter/dashboard-backend/middleware"
 	"github.com/LLM-Meter/dashboard-backend/service"
-	"github.com/go-chi/chi/v5"
 )
 
 type DashboardHandler struct {
@@ -18,21 +18,17 @@ func NewDashboardHandler(service service.DashboardService) *DashboardHandler {
 }
 
 func (h *DashboardHandler) GetTopCosts(w http.ResponseWriter, r *http.Request) {
-	customerIDStr := chi.URLParam(r, "customer_id")
-	customerID, err := strconv.ParseInt(customerIDStr, 10, 64)
-	if err != nil {
-		RespondWithError(w, http.StatusBadRequest, "Invalid customer_id")
+	customerID, ok := middleware.GetCustomerID(r.Context())
+	if !ok {
+		http.Error(w, `{"error":"Unauthorized"}`, http.StatusUnauthorized)
 		return
 	}
 	
-	aggregatorName := chi.URLParam(r, "aggregator_name")
-	
 	req := GetTopCostsRequest{
-		CustomerID:     customerID,
-		AggregatorName: aggregatorName,
+		AggregatorName: r.URL.Query().Get("aggregator_name"),
 		StartDate:      r.URL.Query().Get("start_date"),
 		EndDate:        r.URL.Query().Get("end_date"),
-		Limit:          5,
+		Limit:          10,
 	}
 	
 	if limitStr := r.URL.Query().Get("limit"); limitStr != "" {
@@ -55,7 +51,7 @@ func (h *DashboardHandler) GetTopCosts(w http.ResponseWriter, r *http.Request) {
 		endDate, _ = time.Parse("2006-01-02", req.EndDate)
 	}
 	
-	results, err := h.service.GetTopCostsByAggregator(r.Context(), customerID, aggregatorName, startDate, endDate, req.Limit)
+	results, err := h.service.GetTopCostsByAggregator(r.Context(), customerID, req.AggregatorName, startDate, endDate, req.Limit)
 	if err != nil {
 		RespondWithError(w, http.StatusInternalServerError, err.Error())
 		return

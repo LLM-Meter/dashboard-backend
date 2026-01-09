@@ -80,7 +80,6 @@ func (s *JobCreatorService) run(ctx context.Context) {
 func (s *JobCreatorService) createJobs(ctx context.Context) {
 	aggregationType := "daily_cost_aggregations"
 
-	// Get (customer, aggregator) combinations with unprocessed events
 	combos, err := s.findCustomerAggregatorCombos(ctx, aggregationType)
 	if err != nil {
 		log.Printf("Failed to find customer/aggregator combos: %v", err)

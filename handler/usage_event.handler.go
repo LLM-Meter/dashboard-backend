@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/LLM-Meter/dashboard-backend/middleware"
 	"github.com/LLM-Meter/dashboard-backend/models"
 	"github.com/LLM-Meter/dashboard-backend/service"
 )
@@ -18,6 +19,12 @@ func NewUsageEventHandler(service service.UsageEventService) *UsageEventHandler 
 }
 
 func (h *UsageEventHandler) CreateEvent(w http.ResponseWriter, r *http.Request) {
+	customerID, ok := middleware.GetCustomerID(r.Context())
+	if !ok {
+		http.Error(w, `{"error":"Unauthorized"}`, http.StatusUnauthorized)
+		return
+	}
+
 	var req CreateUsageEventRequest
 	
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -34,7 +41,7 @@ func (h *UsageEventHandler) CreateEvent(w http.ResponseWriter, r *http.Request) 
 		Timestamp:    time.Now(),
 		Model:        req.Model,
 		ProviderID:   &req.ProviderID,
-		CustomerID:   req.CustomerID,
+		CustomerID:   customerID,
 		InputTokens:  req.InputTokens,
 		OutputTokens: req.OutputTokens,
 		Cost:         req.Cost,
