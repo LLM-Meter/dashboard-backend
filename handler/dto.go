@@ -9,9 +9,8 @@ type CreateUsageEventRequest struct {
 	Timestamp    *time.Time      `json:"timestamp"`
 	Model        string          `json:"model" validate:"required"`
 	ProviderID   string          `json:"provider_id" validate:"required"`
-	InputTokens  int64           `json:"input_tokens" validate:"gte=0"`
-	OutputTokens int64           `json:"output_tokens" validate:"gte=0"`
-	Cost         float64         `json:"cost" validate:"gte=0"`
+	InputTokens  int64           `json:"input_tokens" validate:"required,gte=0"`
+	OutputTokens int64           `json:"output_tokens" validate:"required,gte=0"`
 	Currency     string          `json:"currency"`
 	Aggregators  json.RawMessage `json:"aggregators" validate:"required"`
 }

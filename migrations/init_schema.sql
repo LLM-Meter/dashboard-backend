@@ -218,7 +218,7 @@ EXECUTE FUNCTION update_updated_at_column();
 -- ============================================================================
 
 -- Aggregate daily costs from a batch of event IDs
-CREATE OR REPLACE FUNCTION aggregate_daily_costs_batch(event_ids BIGINT[])
+CREATE OR REPLACE FUNCTION aggregate_daily_costs_batch(event_ids BIGINT[], target_aggregator_name TEXT)
 RETURNS BIGINT AS $$
 DECLARE
     aggregations_count BIGINT;
@@ -232,6 +232,7 @@ BEGIN
             e.customer_id,
             e.input_tokens,
             e.output_tokens,
+            e.cost,
             e.currency,
             e.aggregators
         FROM usage_events e
@@ -248,7 +249,7 @@ BEGIN
             aggregator.key AS aggregator_name,
             aggregator.value AS aggregator_value,
             (SELECT id FROM aggregators WHERE name = aggregator.key LIMIT 1) AS aggregator_id,
-            SUM((e.input_tokens / 1000000.0) * p.input_cost_per_1m + (e.output_tokens / 1000000.0) * p.output_cost_per_1m) AS cost,
+            SUM(e.cost) AS cost,
             SUM(e.input_tokens) AS input_tokens,
             SUM(e.output_tokens) AS output_tokens,
             'USD' AS currency,
@@ -256,11 +257,7 @@ BEGIN
             NOW()
         FROM selected_events e
         CROSS JOIN LATERAL jsonb_each_text(e.aggregators) AS aggregator(key, value)
-        JOIN llm_model p
-          ON p.provider = e.provider_id
-         AND p.model = e.model
-         AND e.timestamp >= p.effective_from
-         AND (p.effective_to IS NULL OR e.timestamp < p.effective_to)
+        WHERE aggregator.key = target_aggregator_name
         GROUP BY e.customer_id, DATE(e.timestamp), aggregator.key, aggregator.value
         ON CONFLICT (customer_id, date, aggregator_name, aggregator_value) DO UPDATE SET
             cost = daily_cost_aggregations.cost + EXCLUDED.cost,

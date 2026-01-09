@@ -22,12 +22,34 @@ func NewUsageEventRepository(db *pgxpool.Pool) UsageEventRepository {
 
 func (r *usageEventRepository) Create(ctx context.Context, event *models.UsageEvent) error {
 	query := `
-		INSERT INTO usage_events (
-			timestamp, model, provider_id, customer_id, 
-			input_tokens, output_tokens, cost, currency, aggregators
+		WITH pricing AS (
+			SELECT 
+				input_cost_per_1m,
+				output_cost_per_1m
+			FROM llm_model
+			WHERE provider = $3::text
+			  AND model = $2::text
+			  AND $1::timestamptz >= effective_from
+			  AND (effective_to IS NULL OR $1::timestamptz < effective_to)
+			LIMIT 1
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-		RETURNING id, timestamp
+		INSERT INTO usage_events (timestamp, model, provider_id, customer_id, input_tokens, output_tokens, cost, currency, aggregators)
+		SELECT 
+			$1::timestamptz,
+			$2::text,
+			$3::text,
+			$4::bigint,
+			$5::bigint,
+			$6::bigint,
+			COALESCE(
+				($5::bigint::decimal / 1000000.0) * p.input_cost_per_1m + 
+				($6::bigint::decimal / 1000000.0) * p.output_cost_per_1m,
+				0
+			),
+			$7::text,
+			$8::jsonb
+		FROM pricing p
+		RETURNING id, timestamp, cost
 	`
 	
 	err := r.db.QueryRow(ctx, query,
@@ -37,10 +59,9 @@ func (r *usageEventRepository) Create(ctx context.Context, event *models.UsageEv
 		event.CustomerID,
 		event.InputTokens,
 		event.OutputTokens,
-		event.Cost,
 		event.Currency,
 		event.Aggregators,
-	).Scan(&event.ID, &event.Timestamp)
+	).Scan(&event.ID, &event.Timestamp, &event.Cost)
 	
 	if err != nil {
 		return fmt.Errorf("failed to create usage event: %w", err)

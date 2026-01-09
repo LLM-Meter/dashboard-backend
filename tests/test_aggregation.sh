@@ -14,16 +14,17 @@ echo "=========================================="
 echo ""
 
 echo -e "${BLUE}Step 1: Register Test Customer${NC}"
+TIMESTAMP=$(date +%s)
 CUSTOMER_RESPONSE=$(curl -s -X POST "$BASE_URL/api/v1/customers/register" \
   -H "Content-Type: application/json" \
-  -d '{
-    "name": "Aggregation Test Corp",
-    "email": "agg-test@example.com",
-    "phone": "555-TEST",
-    "city": "San Francisco",
-    "state": "CA",
-    "country": "USA"
-  }')
+  -d "{
+    \"name\": \"Aggregation Test Corp ${TIMESTAMP}\",
+    \"email\": \"agg-test-${TIMESTAMP}@example.com\",
+    \"phone\": \"555-TEST\",
+    \"city\": \"San Francisco\",
+    \"state\": \"CA\",
+    \"country\": \"USA\"
+  }")
 
 API_KEY=$(echo "$CUSTOMER_RESPONSE" | grep -o '"api_key":"[^"]*"' | cut -d'"' -f4)
 CUSTOMER_ID=$(echo "$CUSTOMER_RESPONSE" | grep -o '"id":[0-9]*' | head -1 | cut -d':' -f2)
@@ -53,12 +54,10 @@ curl -s -X POST "$BASE_URL/api/v1/usage-events" \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "gpt-4",
+    "model": "gpt-4-turbo",
     "provider_id": "openai",
     "input_tokens": 1000,
     "output_tokens": 500,
-    "cost": 0.15,
-    "currency": "USD",
     "aggregators": {
       "team": "engineering",
       "project": "llm-meter",
@@ -78,8 +77,6 @@ for i in {1..3}; do
       "provider_id": "openai",
       "input_tokens": 500,
       "output_tokens": 250,
-      "cost": 0.05,
-      "currency": "USD",
       "aggregators": {
         "team": "engineering",
         "service": "api"
@@ -94,18 +91,16 @@ curl -s -X POST "$BASE_URL/api/v1/usage-events" \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "gpt-4",
+    "model": "gpt-4-turbo",
     "provider_id": "openai",
     "input_tokens": 5000,
     "output_tokens": 2500,
-    "cost": 0.75,
-    "currency": "USD",
     "aggregators": {
       "team": "data-science",
       "project": "ml-training"
     }
   }' > /dev/null
-echo " - Created high-cost event (cost=0.75)"
+echo " - Created high-cost event"
 
 curl -s -X POST "$BASE_URL/api/v1/usage-events" \
   -H "Authorization: Bearer $API_KEY" \
@@ -115,14 +110,12 @@ curl -s -X POST "$BASE_URL/api/v1/usage-events" \
     "provider_id": "openai",
     "input_tokens": 200,
     "output_tokens": 100,
-    "cost": 0.01,
-    "currency": "USD",
     "aggregators": {
       "team": "support",
       "project": "chatbot"
     }
   }' > /dev/null
-echo " - Created low-cost event (cost=0.01)"
+echo " - Created low-cost event"
 echo ""
 
 echo -e "${YELLOW}Test Case 4: Events with overlapping aggregators${NC}"
@@ -130,12 +123,10 @@ curl -s -X POST "$BASE_URL/api/v1/usage-events" \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "gpt-4",
+    "model": "gpt-4-turbo",
     "provider_id": "openai",
     "input_tokens": 2000,
     "output_tokens": 1000,
-    "cost": 0.30,
-    "currency": "USD",
     "aggregators": {
       "team": "engineering",
       "project": "dashboard",
@@ -292,12 +283,10 @@ curl -s -X POST "$BASE_URL/api/v1/usage-events" \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "gpt-4",
+    "model": "gpt-4-turbo",
     "provider_id": "openai",
     "input_tokens": 3000,
     "output_tokens": 1500,
-    "cost": 0.45,
-    "currency": "USD",
     "aggregators": {
       "team": "engineering",
       "project": "llm-meter"

@@ -44,8 +44,7 @@ func (h *UsageEventHandler) CreateEvent(w http.ResponseWriter, r *http.Request) 
 		CustomerID:   customerID,
 		InputTokens:  req.InputTokens,
 		OutputTokens: req.OutputTokens,
-		Cost:         req.Cost,
-		Currency:     req.Currency,
+		Currency:     "USD",
 		Aggregators:  req.Aggregators,
 	}
 	
@@ -53,8 +52,8 @@ func (h *UsageEventHandler) CreateEvent(w http.ResponseWriter, r *http.Request) 
 		event.Timestamp = *req.Timestamp
 	}
 	
-	if event.Currency == "" {
-		event.Currency = "USD"
+	if req.Currency != "" {
+		event.Currency = req.Currency
 	}
 	
 	if err := h.service.CreateEvent(r.Context(), event); err != nil {

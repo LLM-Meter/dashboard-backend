@@ -35,7 +35,7 @@ func (w *AggregationWorker) Work(ctx context.Context, job *river.Job[Aggregation
 	}
 	defer tx.Rollback(ctx)
 
-	aggregationsUpserted, err := w.aggregateEvents(ctx, tx, eventIDs)
+	aggregationsUpserted, err := w.aggregateEvents(ctx, tx, eventIDs, aggregatorName)
 	if err != nil {
 		return fmt.Errorf("failed to aggregate events: %w", err)
 	}
@@ -85,9 +85,9 @@ func (w *AggregationWorker) updateWatermark(ctx context.Context, tx pgx.Tx, even
 	return err
 }
 
-func (w *AggregationWorker) aggregateEvents(ctx context.Context, tx pgx.Tx, eventIDs []int64) (int64, error) {
+func (w *AggregationWorker) aggregateEvents(ctx context.Context, tx pgx.Tx, eventIDs []int64, aggregatorName string) (int64, error) {
 	var count int64
-	err := tx.QueryRow(ctx, "SELECT aggregate_daily_costs_batch($1)", eventIDs).Scan(&count)
+	err := tx.QueryRow(ctx, "SELECT aggregate_daily_costs_batch($1, $2)", eventIDs, aggregatorName).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("failed to call aggregate_daily_costs_batch: %w", err)
 	}
