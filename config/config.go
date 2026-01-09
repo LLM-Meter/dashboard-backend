@@ -1,0 +1,104 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+
+	"github.com/joho/godotenv"
+)
+
+type MaintenanceConfig struct {
+	UsageEventsRetentionMonths    int
+	DailyCostRetentionMonths      int
+	PartitionsAheadCount          int
+	MaintenanceScheduleDayOfMonth int
+	MaintenanceScheduleHour       int
+}
+
+type Config struct {
+	Server      ServerConfig
+	Database    DatabaseConfig
+	Maintenance MaintenanceConfig
+}
+
+type ServerConfig struct {
+	Port            string
+	Host            string
+	AllowedOrigins  []string
+	ShutdownTimeout int
+}
+
+type DatabaseConfig struct {
+	Host            string
+	Port            int
+	User            string
+	Password        string
+	DBName          string
+	MaxConns        int
+	MinConns        int
+	MaxConnLifetime int
+	MaxConnIdleTime int
+}
+
+var instance *Config
+
+func GetConfig() *Config {
+	if instance == nil {
+		instance = loadConfig()
+	}
+	return instance
+}
+
+func loadConfig() *Config {
+	_ = godotenv.Load()
+
+	return &Config{
+		Server: ServerConfig{
+			Port:            getEnv("SERVER_PORT", "8080"),
+			Host:            getEnv("SERVER_HOST", "0.0.0.0"),
+			AllowedOrigins:  []string{getEnv("ALLOWED_ORIGINS", "*")},
+			ShutdownTimeout: getEnvAsInt("SHUTDOWN_TIMEOUT", 30),
+		},
+		Database: DatabaseConfig{
+			Host:            getEnv("DB_HOST", "localhost"),
+			Port:            getEnvAsInt("DB_PORT", 5432),
+			User:            getEnv("DB_USER", "postgres"),
+			Password:        getEnv("DB_PASSWORD", "postgres"),
+			DBName:          getEnv("DB_NAME", "llm_meter"),
+			MaxConns:        getEnvAsInt("DB_MAX_CONNS", 25),
+			MinConns:        getEnvAsInt("DB_MIN_CONNS", 5),
+			MaxConnLifetime: getEnvAsInt("DB_MAX_CONN_LIFETIME", 3600),
+			MaxConnIdleTime: getEnvAsInt("DB_MAX_CONN_IDLE_TIME", 600),
+		},
+		Maintenance: MaintenanceConfig{
+			UsageEventsRetentionMonths:    getEnvAsInt("MAINTENANCE_USAGE_EVENTS_RETENTION_MONTHS", 6),
+			DailyCostRetentionMonths:      getEnvAsInt("MAINTENANCE_DAILY_COST_RETENTION_MONTHS", 12),
+			PartitionsAheadCount:          getEnvAsInt("MAINTENANCE_PARTITIONS_AHEAD", 3),
+			MaintenanceScheduleDayOfMonth: getEnvAsInt("MAINTENANCE_SCHEDULE_DAY", 1),
+			MaintenanceScheduleHour:       getEnvAsInt("MAINTENANCE_SCHEDULE_HOUR", 2),
+		},
+	}
+}
+
+func (c *DatabaseConfig) GetDSN() string {
+	return fmt.Sprintf(
+		"host=%s port=%d user=%s password=%s dbname=%s sslmode=disable",
+		c.Host, c.Port, c.User, c.Password, c.DBName,
+	)
+}
+
+func getEnv(key, defaultValue string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return defaultValue
+}
+
+func getEnvAsInt(key string, defaultValue int) int {
+	valueStr := getEnv(key, "")
+	if value, err := strconv.Atoi(valueStr); err == nil {
+		return value
+	}
+	return defaultValue
+}

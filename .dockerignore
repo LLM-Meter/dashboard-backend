@@ -1,0 +1,15 @@
+bin/
+.git/
+.gitignore
+*.md
+.env
+.env.local
+tmp/
+coverage.html
+coverage.out
+*.test
+.DS_Store
+docker-compose.yml
+Dockerfile
+scripts/
+

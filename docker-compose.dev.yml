@@ -1,0 +1,67 @@
+version: '3.9'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: llm-meter-db-dev
+    environment:
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${DB_NAME:-llm_meter}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data_dev:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d/migrations
+      - ./scripts/init-db.sh:/docker-entrypoint-initdb.d/01-init.sh
+      - ./scripts/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql
+    networks:
+      - llm-meter-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: llm-meter-app-dev
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      DB_NAME: ${DB_NAME:-llm_meter}
+      DB_MAX_CONNS: ${DB_MAX_CONNS:-25}
+      DB_MIN_CONNS: ${DB_MIN_CONNS:-5}
+      DB_MAX_CONN_LIFETIME: ${DB_MAX_CONN_LIFETIME:-3600}
+      DB_MAX_CONN_IDLE_TIME: ${DB_MAX_CONN_IDLE_TIME:-600}
+      SERVER_PORT: ${SERVER_PORT:-8080}
+      SERVER_HOST: ${SERVER_HOST:-0.0.0.0}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-*}
+      SHUTDOWN_TIMEOUT: ${SHUTDOWN_TIMEOUT:-30}
+      MAINTENANCE_USAGE_EVENTS_RETENTION_MONTHS: ${MAINTENANCE_USAGE_EVENTS_RETENTION_MONTHS:-1}
+      MAINTENANCE_DAILY_COST_RETENTION_MONTHS: ${MAINTENANCE_DAILY_COST_RETENTION_MONTHS:-1}
+      MAINTENANCE_PARTITIONS_AHEAD: ${MAINTENANCE_PARTITIONS_AHEAD:-3}
+      MAINTENANCE_SCHEDULE_DAY: ${MAINTENANCE_SCHEDULE_DAY:-9}
+      MAINTENANCE_SCHEDULE_HOUR: ${MAINTENANCE_SCHEDULE_HOUR:-14}
+    ports:
+      - "8080:8080"
+    volumes:
+      - .:/app
+      - /app/tmp
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - llm-meter-network
+
+networks:
+  llm-meter-network:
+    driver: bridge
+
+volumes:
+  postgres_data_dev:
+
