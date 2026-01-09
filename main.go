@@ -15,10 +15,8 @@ import (
 	"github.com/LLM-Meter/dashboard-backend/handler"
 	appmiddleware "github.com/LLM-Meter/dashboard-backend/middleware"
 	"github.com/LLM-Meter/dashboard-backend/repository"
+	"github.com/LLM-Meter/dashboard-backend/router"
 	"github.com/LLM-Meter/dashboard-backend/service"
-	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
-	"github.com/go-chi/cors"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
@@ -72,37 +70,12 @@ func main() {
 	usageEventHandler := handler.NewUsageEventHandler(usageEventService)
 	dashboardHandler := handler.NewDashboardHandler(dashboardService)
 
-	r := chi.NewRouter()
-	r.Use(middleware.Logger)
-	r.Use(middleware.Recoverer)
-	r.Use(cors.Handler(cors.Options{
-		AllowedOrigins:   cfg.Server.AllowedOrigins,
-		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
-		AllowCredentials: false,
-		MaxAge:           300,
-	}))
+	customerRouter := router.NewCustomerRouter(customerHandler, authMiddleware)
+	usageEventRouter := router.NewUsageEventRouter(usageEventHandler, authMiddleware)
+	dashboardRouter := router.NewDashboardRouter(dashboardHandler, authMiddleware)
 
-	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status":"healthy"}`))
-	})
-
-	r.Route("/api/v1", func(r chi.Router) {
-		r.Post("/customers/register", customerHandler.Register)
-
-		r.Group(func(r chi.Router) {
-			r.Use(authMiddleware.Authenticate)
-
-			r.Get("/customers/me", customerHandler.GetMe)
-			r.Put("/customers/me", customerHandler.Update)
-			r.Post("/customers/regenerate-key", customerHandler.RegenerateAPIKey)
-
-			r.Post("/usage-events", usageEventHandler.CreateEvent)
-			r.Get("/dashboard/top-costs", dashboardHandler.GetTopCosts)
-		})
-	})
+	appRouter := router.NewRouter(customerRouter, usageEventRouter, dashboardRouter, cfg)
+	r := appRouter.Setup()
 
 	server := &http.Server{
 		Addr:         ":" + cfg.Server.Port,
