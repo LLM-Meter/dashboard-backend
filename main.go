@@ -52,7 +52,15 @@ func main() {
 		MaintenanceScheduleHour:       cfg.Maintenance.MaintenanceScheduleHour,
 	}
 	maintenanceService := service.NewMaintenanceService(dbPool.Pool, maintenanceConfig)
-	jobCreatorService := service.NewJobCreatorService(dbPool.Pool, riverClient, 2*time.Hour, 1000, 10)
+
+	jobCreatorInterval := time.Duration(cfg.JobCreator.IntervalMinutes) * time.Minute
+	jobCreatorService := service.NewJobCreatorService(
+		dbPool.Pool,
+		riverClient,
+		jobCreatorInterval,
+		cfg.JobCreator.BatchSize,
+		cfg.JobCreator.MaxBatches,
+	)
 	usageEventService := service.NewUsageEventService(usageEventRepo)
 	dashboardService := service.NewDashboardService(dashboardRepo)
 

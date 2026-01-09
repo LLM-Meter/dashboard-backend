@@ -16,10 +16,17 @@ type MaintenanceConfig struct {
 	MaintenanceScheduleHour       int
 }
 
+type JobCreatorConfig struct {
+	IntervalMinutes int
+	BatchSize       int
+	MaxBatches      int
+}
+
 type Config struct {
 	Server      ServerConfig
 	Database    DatabaseConfig
 	Maintenance MaintenanceConfig
+	JobCreator  JobCreatorConfig
 }
 
 type ServerConfig struct {
@@ -77,6 +84,11 @@ func loadConfig() *Config {
 			PartitionsAheadCount:          getEnvAsInt("MAINTENANCE_PARTITIONS_AHEAD", 3),
 			MaintenanceScheduleDayOfMonth: getEnvAsInt("MAINTENANCE_SCHEDULE_DAY", 1),
 			MaintenanceScheduleHour:       getEnvAsInt("MAINTENANCE_SCHEDULE_HOUR", 2),
+		},
+		JobCreator: JobCreatorConfig{
+			IntervalMinutes: getEnvAsInt("JOB_CREATOR_INTERVAL_MINUTES", 120),
+			BatchSize:       getEnvAsInt("JOB_CREATOR_BATCH_SIZE", 1000),
+			MaxBatches:      getEnvAsInt("JOB_CREATOR_MAX_BATCHES", 10),
 		},
 	}
 }
