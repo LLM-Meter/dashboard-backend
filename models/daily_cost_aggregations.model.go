@@ -12,7 +12,7 @@ type DailyCostAggregation struct {
 	InputTokens     int64     `json:"input_tokens"`
 	Currency        string    `json:"currency"`
 	AggregatorID    *int64    `json:"aggregator_id"`
+	AggregatorType  string    `json:"aggregator_type"`
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
 }
-

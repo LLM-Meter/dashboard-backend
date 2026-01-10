@@ -1,8 +1,15 @@
 package models
 
-type Aggregator struct {
-	ID         int64   `json:"id"`
-	Name       string  `json:"name"`
-	CustomerID *int64  `json:"customer_id,omitempty"`
-}
+type AggregatorType string
 
+const (
+	AggregatorTypeModel  AggregatorType = "model"
+	AggregatorTypeMetric AggregatorType = "metric"
+)
+
+type Aggregator struct {
+	ID         int64          `json:"id"`
+	Name       string         `json:"name"`
+	Type       AggregatorType `json:"type"`
+	CustomerID *int64         `json:"customer_id,omitempty"`
+}

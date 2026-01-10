@@ -43,6 +43,8 @@ func main() {
 	customerRepo := repository.NewCustomerRepository(dbPool.Pool)
 	usageEventRepo := repository.NewUsageEventRepository(dbPool.Pool)
 	dashboardRepo := repository.NewDashboardRepository(dbPool.Pool)
+	aggregatorRepo := repository.NewAggregatorRepository(dbPool.Pool)
+	llmModelRepo := repository.NewLLMModelRepository(dbPool.Pool)
 
 	maintenanceConfig := service.MaintenanceConfig{
 		UsageEventsRetentionMonths:    cfg.Maintenance.UsageEventsRetentionMonths,
@@ -62,7 +64,7 @@ func main() {
 		cfg.JobCreator.MaxBatches,
 	)
 	customerService := service.NewCustomerService(customerRepo)
-	usageEventService := service.NewUsageEventService(usageEventRepo)
+	usageEventService := service.NewUsageEventService(usageEventRepo, aggregatorRepo, llmModelRepo)
 	dashboardService := service.NewDashboardService(dashboardRepo)
 
 	authMiddleware := appmiddleware.NewAuthMiddleware(customerRepo)

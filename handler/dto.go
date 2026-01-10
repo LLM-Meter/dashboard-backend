@@ -1,18 +1,17 @@
 package handler
 
 import (
-	"encoding/json"
 	"time"
 )
 
 type CreateUsageEventRequest struct {
-	Timestamp    *time.Time      `json:"timestamp"`
-	Model        string          `json:"model" validate:"required"`
-	ProviderID   string          `json:"provider_id" validate:"required"`
-	InputTokens  int64           `json:"input_tokens" validate:"required,gte=0"`
-	OutputTokens int64           `json:"output_tokens" validate:"required,gte=0"`
-	Currency     string          `json:"currency"`
-	Aggregators  json.RawMessage `json:"aggregators" validate:"required"`
+	Timestamp    *time.Time        `json:"timestamp"`
+	Model        string            `json:"model" validate:"required"`
+	ProviderID   string            `json:"provider_id" validate:"required"`
+	InputTokens  int64             `json:"input_tokens" validate:"required,gte=0"`
+	OutputTokens int64             `json:"output_tokens" validate:"required,gte=0"`
+	Currency     string            `json:"currency"`
+	Aggregators  map[string]string `json:"aggregators" validate:"required"`
 }
 
 type GetTopCostsRequest struct {
@@ -21,4 +20,3 @@ type GetTopCostsRequest struct {
 	EndDate        string `validate:"omitempty,datetime=2006-01-02"`
 	Limit          int    `validate:"omitempty,gte=1,lte=100"`
 }
-

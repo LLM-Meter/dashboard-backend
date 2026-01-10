@@ -33,6 +33,7 @@ func (r *dashboardRepository) GetTopCostsByAggregator(ctx context.Context, custo
 			output_tokens,
 			currency,
 			aggregator_id,
+			aggregator_type,
 			created_at,
 			updated_at
 		FROM daily_cost_aggregations
@@ -62,6 +63,7 @@ func (r *dashboardRepository) GetTopCostsByAggregator(ctx context.Context, custo
 			&agg.OutputTokens,
 			&agg.Currency,
 			&agg.AggregatorID,
+			&agg.AggregatorType,
 			&agg.CreatedAt,
 			&agg.UpdatedAt,
 		)

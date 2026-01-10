@@ -1,0 +1,75 @@
+package repository
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/LLM-Meter/dashboard-backend/models"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type AggregatorRepository interface {
+	Create(ctx context.Context, aggregator *models.Aggregator) error
+	CreateBulk(ctx context.Context, aggregators []*models.Aggregator) error
+}
+
+type aggregatorRepository struct {
+	db *pgxpool.Pool
+}
+
+func NewAggregatorRepository(db *pgxpool.Pool) AggregatorRepository {
+	return &aggregatorRepository{db: db}
+}
+
+func (r *aggregatorRepository) Create(ctx context.Context, aggregator *models.Aggregator) error {
+	query := `
+		INSERT INTO aggregators (name, type, customer_id)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (name, customer_id) DO NOTHING
+		RETURNING id
+	`
+	err := r.db.QueryRow(ctx, query, aggregator.Name, aggregator.Type, aggregator.CustomerID).Scan(&aggregator.ID)
+	if err != nil {
+		if err.Error() == "no rows in result set" {
+			return nil
+		}
+		return fmt.Errorf("failed to create aggregator: %w", err)
+	}
+	return nil
+}
+
+func (r *aggregatorRepository) CreateBulk(ctx context.Context, aggregators []*models.Aggregator) error {
+	if len(aggregators) == 0 {
+		return nil
+	}
+
+	query := `
+		INSERT INTO aggregators (name, type, customer_id)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (name, customer_id) DO NOTHING
+		RETURNING id
+	`
+
+	batch := &pgx.Batch{}
+	for _, aggregator := range aggregators {
+		batch.Queue(query, aggregator.Name, aggregator.Type, aggregator.CustomerID)
+	}
+
+	results := r.db.SendBatch(ctx, batch)
+	defer results.Close()
+
+	for i := range aggregators {
+		var id int64
+		err := results.QueryRow().Scan(&id)
+		if err != nil {
+			if err.Error() == "no rows in result set" {
+				continue
+			}
+			return fmt.Errorf("failed to create aggregator in bulk: %w", err)
+		}
+		aggregators[i].ID = id
+	}
+
+	return nil
+}

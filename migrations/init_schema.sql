@@ -33,8 +33,11 @@ CREATE INDEX IF NOT EXISTS idx_customers_is_active ON customers(is_active);
 CREATE TABLE IF NOT EXISTS aggregators (
     id BIGSERIAL PRIMARY KEY,
     name VARCHAR(255) NOT NULL,
+    type VARCHAR(100),
     customer_id BIGINT REFERENCES customers(id) ON DELETE CASCADE
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_aggregators_name_customer_id ON aggregators(name, customer_id);
 
 -- ============================================================================
 -- 3. USAGE EVENTS TABLE (Partitioned by timestamp)
@@ -66,9 +69,6 @@ CREATE TABLE IF NOT EXISTS llm_model (
     PRIMARY KEY (provider, model, effective_from)
 );
 
-CREATE INDEX IF NOT EXISTS idx_llm_model_provider_model ON llm_model(provider, model);
-CREATE INDEX IF NOT EXISTS idx_llm_model_effective_from ON llm_model(effective_from);
-
 -- ============================================================================
 -- 5. DAILY COST AGGREGATIONS TABLE (Partitioned by date)
 -- ============================================================================
@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS daily_cost_aggregations (
     date DATE NOT NULL,
     aggregator_name TEXT NOT NULL,
     aggregator_value TEXT NOT NULL,
+    aggregator_type VARCHAR(100),
     cost DECIMAL(20, 6) DEFAULT 0.0,
     output_tokens BIGINT DEFAULT 0,
     input_tokens BIGINT DEFAULT 0,
@@ -240,7 +241,7 @@ BEGIN
     ),
     aggregation_result AS (
         INSERT INTO daily_cost_aggregations (
-            customer_id, date, aggregator_name, aggregator_value, aggregator_id,
+            customer_id, date, aggregator_name, aggregator_value, aggregator_id, aggregator_type,
             cost, input_tokens, output_tokens, currency, created_at, updated_at
         )
         SELECT
@@ -248,7 +249,8 @@ BEGIN
             DATE(e.timestamp) AS date,
             aggregator.key AS aggregator_name,
             aggregator.value AS aggregator_value,
-            (SELECT id FROM aggregators WHERE name = aggregator.key LIMIT 1) AS aggregator_id,
+            (SELECT id FROM aggregators WHERE name = aggregator.key AND customer_id = e.customer_id LIMIT 1) AS aggregator_id,
+            (SELECT type FROM aggregators WHERE name = aggregator.key AND customer_id = e.customer_id LIMIT 1) AS aggregator_type,
             SUM(e.cost) AS cost,
             SUM(e.input_tokens) AS input_tokens,
             SUM(e.output_tokens) AS output_tokens,
