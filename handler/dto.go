@@ -5,7 +5,7 @@ import (
 )
 
 type CreateUsageEventRequest struct {
-	Timestamp    *time.Time        `json:"timestamp"`
+	Timestamp    time.Time         `json:"timestamp" validate:"required"`
 	Model        string            `json:"model" validate:"required"`
 	ProviderID   string            `json:"provider_id" validate:"required"`
 	InputTokens  int64             `json:"input_tokens" validate:"required,gte=0"`

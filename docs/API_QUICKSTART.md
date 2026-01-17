@@ -62,6 +62,7 @@ curl -X POST http://localhost:8080/api/v1/usage-events \
   -H "Authorization: Bearer llm_rOI91MCOVhfvOC5-6eLj7d_ON62Y3TZnWM4Ffo4Jvjo=" \
   -H "Content-Type: application/json" \
   -d '{
+    "timestamp": "2026-01-10T19:05:00Z",
     "model": "gpt-4-turbo",
     "provider_id": "openai",
     "input_tokens": 1000,
@@ -96,7 +97,10 @@ curl -X POST http://localhost:8080/api/v1/usage-events \
 }
 ```
 
-**Note:** The `cost` is automatically calculated based on model pricing. The model name is also automatically added as an aggregator.
+**Note:** 
+- The `timestamp` field is **required** and must be in ISO 8601 format (e.g., `2026-01-10T19:05:00Z`)
+- The `cost` is automatically calculated based on model pricing
+- The model name is automatically added as an aggregator
 
 ---
 
@@ -109,6 +113,7 @@ curl -X POST http://localhost:8080/api/v1/usage-events \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
+    "timestamp": "2026-01-10T19:10:00Z",
     "model": "gpt-3.5-turbo",
     "provider_id": "openai",
     "input_tokens": 500,
@@ -127,6 +132,7 @@ curl -X POST http://localhost:8080/api/v1/usage-events \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
+    "timestamp": "2026-01-10T19:15:00Z",
     "model": "claude-3-sonnet-20240229",
     "provider_id": "anthropic",
     "input_tokens": 2000,
@@ -139,7 +145,9 @@ curl -X POST http://localhost:8080/api/v1/usage-events \
   }'
 ```
 
-### Track with Custom Timestamp
+### Track with Specific Timestamp
+
+For batch processing or historical data, specify the exact timestamp when the LLM call occurred:
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/usage-events \
@@ -289,6 +297,10 @@ You can use any aggregator names and values that make sense for your use case. T
   "error": "Invalid request body or validation errors",
   "validation_errors": [
     {
+      "field": "timestamp",
+      "message": "timestamp is required"
+    },
+    {
       "field": "input_tokens",
       "message": "input_tokens is required"
     }
@@ -296,7 +308,9 @@ You can use any aggregator names and values that make sense for your use case. T
 }
 ```
 
-**Solution:** Check the validation errors and fix your request body.
+**Solution:** Check the validation errors and fix your request body. Common issues:
+- Missing required fields: `timestamp`, `model`, `provider_id`, `input_tokens`, `output_tokens`, `aggregators`
+- Invalid timestamp format (must be ISO 8601: `YYYY-MM-DDTHH:MM:SSZ`)
 
 ### 500 Internal Server Error
 
@@ -315,7 +329,7 @@ You can use any aggregator names and values that make sense for your use case. T
 1. **Save your API key securely** - Store it in environment variables or a secrets manager
 2. **Use meaningful aggregators** - Choose aggregators that help you understand your costs
 3. **Track all LLM calls** - Post an event for every LLM API call in your application
-4. **Include timestamps** - For batch processing, include the actual timestamp of the LLM call
+4. **Use accurate timestamps** - Always include the actual timestamp when the LLM call occurred (required in ISO 8601 format)
 5. **Monitor regularly** - Check your top costs dashboard frequently to identify expensive operations
 
 ---

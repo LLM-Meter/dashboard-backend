@@ -3,7 +3,6 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
-	"time"
 
 	"github.com/LLM-Meter/dashboard-backend/middleware"
 	"github.com/LLM-Meter/dashboard-backend/models"
@@ -26,19 +25,19 @@ func (h *UsageEventHandler) CreateEvent(w http.ResponseWriter, r *http.Request) 
 	}
 
 	var req CreateUsageEventRequest
-	
+
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		RespondWithError(w, http.StatusBadRequest, "Invalid request body")
 		return
 	}
-	
+
 	if errors := ValidateStruct(&req); len(errors) > 0 {
 		RespondWithValidationErrors(w, errors)
 		return
 	}
-	
+
 	event := &models.UsageEvent{
-		Timestamp:    time.Now(),
+		Timestamp:    req.Timestamp,
 		Model:        req.Model,
 		ProviderID:   &req.ProviderID,
 		CustomerID:   customerID,
@@ -47,20 +46,15 @@ func (h *UsageEventHandler) CreateEvent(w http.ResponseWriter, r *http.Request) 
 		Currency:     "USD",
 		Aggregators:  req.Aggregators,
 	}
-	
-	if req.Timestamp != nil {
-		event.Timestamp = *req.Timestamp
-	}
-	
+
 	if req.Currency != "" {
 		event.Currency = req.Currency
 	}
-	
+
 	if err := h.service.CreateEvent(r.Context(), event); err != nil {
 		RespondWithError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	
+
 	RespondWithCreated(w, event)
 }
-
