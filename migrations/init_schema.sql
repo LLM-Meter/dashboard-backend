@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS aggregators (
     id BIGSERIAL PRIMARY KEY,
     name VARCHAR(255) NOT NULL,
     type VARCHAR(100),
-    customer_id BIGINT REFERENCES customers(id) ON DELETE CASCADE
+    customer_id BIGINT REFERENCES customers(id) ON DELETE CASCADE,
+    metric_type VARCHAR(100) -- ex: customer, feature, etc. do not query this has very high cardinality
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS uk_aggregators_name_customer_id ON aggregators(name, customer_id);

@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"github.com/LLM-Meter/dashboard-backend/dtos"
 	"github.com/LLM-Meter/dashboard-backend/middleware"
-	"github.com/LLM-Meter/dashboard-backend/models"
 	"github.com/LLM-Meter/dashboard-backend/service"
 )
 
@@ -24,7 +24,7 @@ func (h *UsageEventHandler) CreateEvent(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	var req CreateUsageEventRequest
+	var req dtos.CreateUsageEventRequest
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		RespondWithError(w, http.StatusBadRequest, "Invalid request body")
@@ -36,25 +36,10 @@ func (h *UsageEventHandler) CreateEvent(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	event := &models.UsageEvent{
-		Timestamp:    req.Timestamp,
-		Model:        req.Model,
-		ProviderID:   &req.ProviderID,
-		CustomerID:   customerID,
-		InputTokens:  req.InputTokens,
-		OutputTokens: req.OutputTokens,
-		Currency:     "USD",
-		Aggregators:  req.Aggregators,
-	}
-
-	if req.Currency != "" {
-		event.Currency = req.Currency
-	}
-
-	if err := h.service.CreateEvent(r.Context(), event); err != nil {
+	if err := h.service.CreateEvent(r.Context(), customerID, &req); err != nil {
 		RespondWithError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
-	RespondWithCreated(w, event)
+	RespondWithCreated(w, req)
 }

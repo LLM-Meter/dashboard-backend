@@ -80,35 +80,29 @@ func (s *JobCreatorService) run(ctx context.Context) {
 func (s *JobCreatorService) createJobs(ctx context.Context) {
 	aggregationType := "daily_cost_aggregations"
 
-	combos, err := s.findCustomerAggregatorCombos(ctx, aggregationType)
+	combosWithEvents, err := s.findUnprocessedEventsForAllCombos(ctx, aggregationType)
 	if err != nil {
-		log.Printf("Failed to find customer/aggregator combos: %v", err)
+		log.Printf("Failed to find unprocessed events: %v", err)
 		return
 	}
 
-	if len(combos) == 0 {
+	if len(combosWithEvents) == 0 {
 		log.Println("No unprocessed events found")
 		return
 	}
 
-	log.Printf("Found %d customer/aggregator combinations to process", len(combos))
+	log.Printf("Found %d customer/aggregator combinations to process", len(combosWithEvents))
 
 	jobsCreated := 0
 	totalEvents := 0
 
-	for _, combo := range combos {
-		eventIDs, err := s.findUnprocessedEventsForCombo(ctx, aggregationType, combo.CustomerID, combo.AggregatorName)
-		if err != nil {
-			log.Printf("Failed to find events for customer %d, aggregator %s: %v", combo.CustomerID, combo.AggregatorName, err)
-			continue
-		}
-
-		if len(eventIDs) == 0 {
+	for _, combo := range combosWithEvents {
+		if len(combo.EventIDs) == 0 {
 			continue
 		}
 
 		// Create jobs in batches
-		batches := s.batchEventIDs(eventIDs)
+		batches := s.batchEventIDs(combo.EventIDs)
 		for i, batch := range batches {
 			if jobsCreated >= s.maxBatches {
 				log.Printf("Reached max batches limit (%d), stopping", s.maxBatches)
@@ -132,7 +126,7 @@ func (s *JobCreatorService) createJobs(ctx context.Context) {
 	}
 
 	log.Printf("Created %d jobs for %d events across %d customer/aggregator combinations",
-		jobsCreated, totalEvents, len(combos))
+		jobsCreated, totalEvents, len(combosWithEvents))
 }
 
 type CustomerAggregatorCombo struct {
@@ -140,7 +134,14 @@ type CustomerAggregatorCombo struct {
 	AggregatorName string
 }
 
-func (s *JobCreatorService) findCustomerAggregatorCombos(ctx context.Context, aggregationType string) ([]CustomerAggregatorCombo, error) {
+type ComboWithEvents struct {
+	CustomerID     int64
+	AggregatorName string
+	EventIDs       []int64
+}
+
+func (s *JobCreatorService) findUnprocessedEventsForAllCombos(ctx context.Context, aggregationType string) ([]ComboWithEvents, error) {
+	limit := s.batchSize * s.maxBatches
 	query := `
 		WITH recent_event_combos AS (
 			SELECT DISTINCT
@@ -149,80 +150,58 @@ func (s *JobCreatorService) findCustomerAggregatorCombos(ctx context.Context, ag
 			FROM usage_events e
 			CROSS JOIN LATERAL jsonb_each_text(e.aggregators) AS agg(key, value)
 			WHERE e.timestamp > NOW() - INTERVAL '7 days'
+		),
+		unprocessed_events AS (
+			SELECT 
+				e.id,
+				e.customer_id,
+				agg.key AS aggregator_name,
+				e.timestamp,
+				ROW_NUMBER() OVER (
+					PARTITION BY e.customer_id, agg.key 
+					ORDER BY e.timestamp, e.id
+				) as rn
+			FROM usage_events e
+			CROSS JOIN LATERAL jsonb_each_text(e.aggregators) AS agg(key, value)
+			INNER JOIN recent_event_combos rec 
+				ON e.customer_id = rec.customer_id 
+				AND agg.key = rec.aggregator_name
+			WHERE e.timestamp > COALESCE(
+				(SELECT last_processed_at FROM aggregation_watermark
+				 WHERE customer_id = e.customer_id
+				   AND aggregator_name = agg.key
+				   AND aggregation_name = $1),
+				'1970-01-01'::TIMESTAMPTZ
+			)
 		)
 		SELECT 
-			rec.customer_id,
-			rec.aggregator_name
-		FROM recent_event_combos rec
-		WHERE EXISTS (
-			SELECT 1 FROM usage_events e
-			CROSS JOIN LATERAL jsonb_each_text(e.aggregators) AS agg(key, value)
-			WHERE e.customer_id = rec.customer_id
-			  AND agg.key = rec.aggregator_name
-			  AND e.timestamp > COALESCE(
-				  (SELECT last_processed_at FROM aggregation_watermark
-				   WHERE customer_id = rec.customer_id
-					 AND aggregator_name = rec.aggregator_name
-					 AND aggregation_name = $1),
-				  '1970-01-01'::TIMESTAMPTZ
-			  )
-			LIMIT 1
-		)
-		ORDER BY rec.customer_id, rec.aggregator_name
+			customer_id,
+			aggregator_name,
+			array_agg(id ORDER BY timestamp, id) as event_ids
+		FROM unprocessed_events
+		WHERE rn <= $2
+		GROUP BY customer_id, aggregator_name
+		ORDER BY customer_id, aggregator_name
 	`
 
-	rows, err := s.db.Query(ctx, query, aggregationType)
+	rows, err := s.db.Query(ctx, query, aggregationType, limit)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query customer/aggregator combos: %w", err)
+		return nil, fmt.Errorf("failed to query unprocessed events: %w", err)
 	}
 	defer rows.Close()
 
-	var combos []CustomerAggregatorCombo
+	var combosWithEvents []ComboWithEvents
 	for rows.Next() {
-		var combo CustomerAggregatorCombo
-		if err := rows.Scan(&combo.CustomerID, &combo.AggregatorName); err != nil {
-			return nil, fmt.Errorf("failed to scan combo: %w", err)
+		var combo ComboWithEvents
+		var eventIDs []int64
+		if err := rows.Scan(&combo.CustomerID, &combo.AggregatorName, &eventIDs); err != nil {
+			return nil, fmt.Errorf("failed to scan combo with events: %w", err)
 		}
-		combos = append(combos, combo)
+		combo.EventIDs = eventIDs
+		combosWithEvents = append(combosWithEvents, combo)
 	}
 
-	return combos, rows.Err()
-}
-
-func (s *JobCreatorService) findUnprocessedEventsForCombo(ctx context.Context, aggregationType string, customerID int64, aggregatorName string) ([]int64, error) {
-	query := `
-		SELECT e.id
-		FROM usage_events e
-		WHERE e.customer_id = $1
-		  AND e.aggregators ? $2
-		  AND e.timestamp > COALESCE(
-			  (SELECT last_processed_at FROM aggregation_watermark
-			   WHERE customer_id = $1
-				 AND aggregator_name = $2
-				 AND aggregation_name = $3),
-			  '1970-01-01'::TIMESTAMPTZ
-		  )
-		ORDER BY e.timestamp, e.id
-		LIMIT $4
-	`
-
-	limit := s.batchSize * s.maxBatches
-	rows, err := s.db.Query(ctx, query, customerID, aggregatorName, aggregationType, limit)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query events: %w", err)
-	}
-	defer rows.Close()
-
-	var eventIDs []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("failed to scan event ID: %w", err)
-		}
-		eventIDs = append(eventIDs, id)
-	}
-
-	return eventIDs, rows.Err()
+	return combosWithEvents, rows.Err()
 }
 
 func (s *JobCreatorService) batchEventIDs(eventIDs []int64) [][]int64 {

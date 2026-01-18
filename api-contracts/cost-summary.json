@@ -1,9 +1,10 @@
 {
-    "components": [
+    "cards": [
         {
             "type": "provider",
             "name": "OpenAI",
             "total_cost": 4.0,
+            "title": "OpenAI total Spend",
             "delta_percentage_from_last_period": 0.1,
             "costs": [
                 {
@@ -22,6 +23,7 @@
             "type": "provider",
             "name": "Anthropic",
             "total_cost": 1.5,
+            "title": "Anthropic total Spend",
             "delta_percentage_from_last_period": 0.1,
             "costs": [
                 {
@@ -35,6 +37,7 @@
             "type": "aggregator",
             "name": "Customer",
             "total_cost": 1.0,
+            "title": "Customer total Spend",
             "delta_percentage_from_last_period": 0.1,
             "costs": [
                 {
@@ -53,6 +56,7 @@
             "type": "aggregator",
             "name": "Feature",
             "total_cost": 1.0,
+            "title": "Feature total Spend",
             "delta_percentage_from_last_period": 0.1,
             "costs": [
                 {

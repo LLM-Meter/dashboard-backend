@@ -24,12 +24,12 @@ func NewAggregatorRepository(db *pgxpool.Pool) AggregatorRepository {
 
 func (r *aggregatorRepository) Create(ctx context.Context, aggregator *models.Aggregator) error {
 	query := `
-		INSERT INTO aggregators (name, type, customer_id)
-		VALUES ($1, $2, $3)
+		INSERT INTO aggregators (name, type, customer_id, metric_type)
+		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (name, customer_id) DO NOTHING
 		RETURNING id
 	`
-	err := r.db.QueryRow(ctx, query, aggregator.Name, aggregator.Type, aggregator.CustomerID).Scan(&aggregator.ID)
+	err := r.db.QueryRow(ctx, query, aggregator.Name, aggregator.Type, aggregator.CustomerID, aggregator.MetricType).Scan(&aggregator.ID)
 	if err != nil {
 		if err.Error() == "no rows in result set" {
 			return nil
@@ -45,15 +45,15 @@ func (r *aggregatorRepository) CreateBulk(ctx context.Context, aggregators []*mo
 	}
 
 	query := `
-		INSERT INTO aggregators (name, type, customer_id)
-		VALUES ($1, $2, $3)
+		INSERT INTO aggregators (name, type, customer_id, metric_type)
+		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (name, customer_id) DO NOTHING
 		RETURNING id
 	`
 
 	batch := &pgx.Batch{}
 	for _, aggregator := range aggregators {
-		batch.Queue(query, aggregator.Name, aggregator.Type, aggregator.CustomerID)
+		batch.Queue(query, aggregator.Name, aggregator.Type, aggregator.CustomerID, aggregator.MetricType)
 	}
 
 	results := r.db.SendBatch(ctx, batch)

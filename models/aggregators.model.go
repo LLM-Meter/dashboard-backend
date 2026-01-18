@@ -12,4 +12,5 @@ type Aggregator struct {
 	Name       string         `json:"name"`
 	Type       AggregatorType `json:"type"`
 	CustomerID *int64         `json:"customer_id,omitempty"`
+	MetricType *string        `json:"metric_type,omitempty"`
 }

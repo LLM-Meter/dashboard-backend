@@ -3,7 +3,6 @@ package router
 import (
 	"github.com/LLM-Meter/dashboard-backend/handler"
 	"github.com/LLM-Meter/dashboard-backend/middleware"
-	"github.com/go-chi/chi/v5"
 )
 
 type DashboardRouter struct {
@@ -18,12 +17,11 @@ func NewDashboardRouter(handler *handler.DashboardHandler, authMiddleware *middl
 	}
 }
 
-func (dr *DashboardRouter) Routes() chi.Router {
-	r := chi.NewRouter()
-	r.Use(dr.authMiddleware.Authenticate)
+// func (dr *DashboardRouter) Routes() chi.Router {
+// 	r := chi.NewRouter()
+// 	r.Use(dr.authMiddleware.Authenticate)
 
-	r.Get("/top-costs", dr.handler.GetTopCosts)
+// 	r.Get("/top-costs", dr.handler.GetTopCosts)
 
-	return r
-}
-
+// 	return r
+// }
