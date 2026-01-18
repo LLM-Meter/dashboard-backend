@@ -3,6 +3,7 @@ package models
 import "time"
 
 type AggregationWatermark struct {
+	ID                 int64     `json:"id"`
 	AggregationName    string    `json:"aggregation_name"`
 	CustomerID         int64     `json:"customer_id"`
 	LastEventTimestamp time.Time `json:"last_event_timestamp"`

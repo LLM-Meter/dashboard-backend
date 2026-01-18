@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
+	"time"
 
 	"github.com/LLM-Meter/dashboard-backend/models"
 	"github.com/LLM-Meter/dashboard-backend/repository"
@@ -18,15 +19,22 @@ type CustomerService interface {
 }
 
 type customerService struct {
-	repo repository.CustomerRepository
+	customerRepo             repository.CustomerRepository
+	aggregationWatermarkRepo repository.AggregationWatermarkRepository
 }
 
-func NewCustomerService(repo repository.CustomerRepository) CustomerService {
-	return &customerService{repo: repo}
+func NewCustomerService(
+	customerRepo repository.CustomerRepository,
+	aggregationWatermarkRepo repository.AggregationWatermarkRepository,
+) CustomerService {
+	return &customerService{
+		customerRepo:             customerRepo,
+		aggregationWatermarkRepo: aggregationWatermarkRepo,
+	}
 }
 
 func (s *customerService) Register(ctx context.Context, customer *models.Customer) (*models.CustomerWithAPIKey, error) {
-	existingCustomer, err := s.repo.FindByEmail(ctx, customer.Email)
+	existingCustomer, err := s.customerRepo.FindByEmail(ctx, customer.Email)
 	if err == nil && existingCustomer != nil {
 		return nil, fmt.Errorf("customer with email %s already exists", customer.Email)
 	}
@@ -37,9 +45,19 @@ func (s *customerService) Register(ctx context.Context, customer *models.Custome
 	}
 
 	customer.IsActive = true
-	err = s.repo.Create(ctx, customer, apiKey)
+	err = s.customerRepo.Create(ctx, customer, apiKey)
 	if err != nil {
 		return nil, fmt.Errorf("failed to register customer: %w", err)
+	}
+
+	watermark := &models.AggregationWatermark{
+		AggregationName:    "daily_cost_aggregations",
+		CustomerID:         customer.ID,
+		LastEventTimestamp: time.Now(),
+	}
+	err = s.aggregationWatermarkRepo.Create(ctx, watermark)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create aggregation watermark: %w", err)
 	}
 
 	return &models.CustomerWithAPIKey{
@@ -49,7 +67,7 @@ func (s *customerService) Register(ctx context.Context, customer *models.Custome
 }
 
 func (s *customerService) GetByID(ctx context.Context, id int64) (*models.CustomerResponse, error) {
-	customer, err := s.repo.FindByID(ctx, id)
+	customer, err := s.customerRepo.FindByID(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get customer: %w", err)
 	}
@@ -77,7 +95,7 @@ func (s *customerService) GetByID(ctx context.Context, id int64) (*models.Custom
 }
 
 func (s *customerService) RegenerateAPIKey(ctx context.Context, id int64) (string, error) {
-	_, err := s.repo.FindByID(ctx, id)
+	_, err := s.customerRepo.FindByID(ctx, id)
 	if err != nil {
 		return "", fmt.Errorf("customer not found: %w", err)
 	}
@@ -87,7 +105,7 @@ func (s *customerService) RegenerateAPIKey(ctx context.Context, id int64) (strin
 		return "", fmt.Errorf("failed to generate API key: %w", err)
 	}
 
-	err = s.repo.RegenerateAPIKey(ctx, id, newAPIKey)
+	err = s.customerRepo.RegenerateAPIKey(ctx, id, newAPIKey)
 	if err != nil {
 		return "", fmt.Errorf("failed to regenerate API key: %w", err)
 	}
@@ -96,12 +114,12 @@ func (s *customerService) RegenerateAPIKey(ctx context.Context, id int64) (strin
 }
 
 func (s *customerService) Update(ctx context.Context, customer *models.Customer) error {
-	_, err := s.repo.FindByID(ctx, customer.ID)
+	_, err := s.customerRepo.FindByID(ctx, customer.ID)
 	if err != nil {
 		return fmt.Errorf("customer not found: %w", err)
 	}
 
-	err = s.repo.Update(ctx, customer)
+	err = s.customerRepo.Update(ctx, customer)
 	if err != nil {
 		return fmt.Errorf("failed to update customer: %w", err)
 	}
@@ -118,4 +136,3 @@ func generateAPIKey() (string, error) {
 	apiKey := "llm_" + base64.URLEncoding.EncodeToString(bytes)
 	return apiKey, nil
 }
-

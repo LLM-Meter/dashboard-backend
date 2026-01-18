@@ -93,6 +93,7 @@ CREATE TABLE IF NOT EXISTS daily_cost_aggregations (
 -- 6. AGGREGATION WATERMARK TABLE
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS aggregation_watermark (
+    id BIGSERIAL PRIMARY KEY,
     aggregation_name TEXT NOT NULL,
     customer_id BIGINT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
     last_event_timestamp TIMESTAMPTZ NOT NULL DEFAULT '1970-01-01'::TIMESTAMPTZ,
