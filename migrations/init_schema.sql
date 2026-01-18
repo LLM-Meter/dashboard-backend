@@ -95,13 +95,10 @@ CREATE TABLE IF NOT EXISTS daily_cost_aggregations (
 CREATE TABLE IF NOT EXISTS aggregation_watermark (
     aggregation_name TEXT NOT NULL,
     customer_id BIGINT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
-    aggregator_name TEXT NOT NULL,
-    last_processed_at TIMESTAMPTZ NOT NULL DEFAULT '1970-01-01'::TIMESTAMPTZ,
-    events_processed BIGINT DEFAULT 0,
-    last_run_at TIMESTAMPTZ,
+    last_event_timestamp TIMESTAMPTZ NOT NULL DEFAULT '1970-01-01'::TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (aggregation_name, customer_id, aggregator_name)
+    PRIMARY KEY (aggregation_name, customer_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_watermark_customer ON aggregation_watermark(customer_id, aggregation_name);
