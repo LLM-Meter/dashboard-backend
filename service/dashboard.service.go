@@ -49,7 +49,7 @@ func (s *dashboardService) GetCostSummaryCards(ctx context.Context, customerID i
 	// 	SELECT
 	// 		aggregator_name,
 	// 		SUM(cost) as total_cost
-	// 	FROM daily_cost_aggregations
+	// 	FROM llm_meter.daily_cost_aggregations
 	// 	WHERE customer_id = $1
 	// 	GROUP BY aggregator_name
 	// `

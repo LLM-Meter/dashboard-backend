@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
-	"time"
 
 	"github.com/LLM-Meter/dashboard-backend/models"
 	"github.com/LLM-Meter/dashboard-backend/repository"
@@ -51,9 +50,9 @@ func (s *customerService) Register(ctx context.Context, customer *models.Custome
 	}
 
 	watermark := &models.AggregationWatermark{
-		AggregationName:    "daily_cost_aggregations",
-		CustomerID:         customer.ID,
-		LastEventTimestamp: time.Now(),
+		AggregationName:             "daily_cost_aggregations",
+		CustomerID:                  customer.ID,
+		LastProcessedEventTimestamp: nil,
 	}
 	err = s.aggregationWatermarkRepo.Create(ctx, watermark)
 	if err != nil {

@@ -36,20 +36,20 @@ func (r *dashboardRepository) GetTopCostsByAggregator(ctx context.Context, custo
 			aggregator_type,
 			created_at,
 			updated_at
-		FROM daily_cost_aggregations
+		FROM llm_meter.daily_cost_aggregations
 		WHERE customer_id = $1
 		  AND aggregator_name = $2
 		  AND date BETWEEN $3 AND $4
 		ORDER BY cost DESC
 		LIMIT $5
 	`
-	
+
 	rows, err := r.db.Query(ctx, query, customerID, aggregatorName, startDate, endDate, limit)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query top costs: %w", err)
 	}
 	defer rows.Close()
-	
+
 	var results []models.DailyCostAggregation
 	for rows.Next() {
 		var agg models.DailyCostAggregation
@@ -72,7 +72,6 @@ func (r *dashboardRepository) GetTopCostsByAggregator(ctx context.Context, custo
 		}
 		results = append(results, agg)
 	}
-	
+
 	return results, rows.Err()
 }
-

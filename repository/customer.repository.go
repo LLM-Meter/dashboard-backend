@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/LLM-Meter/dashboard-backend/models"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -35,7 +35,7 @@ func (r *customerRepository) Create(ctx context.Context, customer *models.Custom
 	}
 
 	query := `
-		INSERT INTO customers (name, email, phone, address, city, state, zip, country, api_key_hash, is_active)
+		INSERT INTO llm_meter.customers (name, email, phone, address, city, state, zip, country, api_key_hash, is_active)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		RETURNING id, created_at, updated_at
 	`
@@ -59,7 +59,7 @@ func (r *customerRepository) FindByID(ctx context.Context, id int64) (*models.Cu
 	query := `
 		SELECT id, name, email, phone, address, city, state, zip, country,
 		       api_key_hash, is_active, last_used_at, created_at, updated_at
-		FROM customers
+		FROM llm_meter.customers
 		WHERE id = $1
 	`
 
@@ -82,7 +82,7 @@ func (r *customerRepository) FindByEmail(ctx context.Context, email string) (*mo
 	query := `
 		SELECT id, name, email, phone, address, city, state, zip, country,
 		       api_key_hash, is_active, last_used_at, created_at, updated_at
-		FROM customers
+		FROM llm_meter.customers
 		WHERE email = $1
 	`
 
@@ -105,7 +105,7 @@ func (r *customerRepository) FindByAPIKey(ctx context.Context, apiKey string) (*
 	query := `
 		SELECT id, name, email, phone, address, city, state, zip, country,
 		       api_key_hash, is_active, last_used_at, created_at, updated_at
-		FROM customers
+		FROM llm_meter.customers
 		WHERE is_active = true
 	`
 
@@ -137,7 +137,7 @@ func (r *customerRepository) FindByAPIKey(ctx context.Context, apiKey string) (*
 
 func (r *customerRepository) UpdateLastUsedAt(ctx context.Context, id int64) error {
 	query := `
-		UPDATE customers
+		UPDATE llm_meter.customers
 		SET last_used_at = $1
 		WHERE id = $2
 	`
@@ -157,7 +157,7 @@ func (r *customerRepository) RegenerateAPIKey(ctx context.Context, id int64, new
 	}
 
 	query := `
-		UPDATE customers
+		UPDATE llm_meter.customers
 		SET api_key_hash = $1, updated_at = NOW()
 		WHERE id = $2
 	`
@@ -172,7 +172,7 @@ func (r *customerRepository) RegenerateAPIKey(ctx context.Context, id int64, new
 
 func (r *customerRepository) Update(ctx context.Context, customer *models.Customer) error {
 	query := `
-		UPDATE customers
+		UPDATE llm_meter.customers
 		SET name = $1, phone = $2, address = $3, city = $4, state = $5,
 		    zip = $6, country = $7, is_active = $8, updated_at = NOW()
 		WHERE id = $9
@@ -192,4 +192,3 @@ func (r *customerRepository) Update(ctx context.Context, customer *models.Custom
 
 	return nil
 }
-

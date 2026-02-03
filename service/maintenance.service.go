@@ -153,7 +153,8 @@ func (s *MaintenanceService) maintainUsageEventsPartitions(ctx context.Context, 
 
 	currentMonth := time.Date(time.Now().Year(), time.Now().Month(), 1, 0, 0, 0, 0, time.UTC)
 
-	for i := 0; i < 3; i++ {
+	// Ensure previous month, current, and next 2 months exist (for late-arriving events)
+	for i := -1; i < 3; i++ {
 		targetMonth := currentMonth.AddDate(0, i, 0)
 		partitionName := fmt.Sprintf("usage_events_%s", targetMonth.Format("2006_01"))
 
@@ -165,18 +166,18 @@ func (s *MaintenanceService) maintainUsageEventsPartitions(ctx context.Context, 
 			}
 		}
 
+		monthNames := []string{"Previous", "Current", "Next", "Future"}
+		monthName := "Month"
+		if i+1 < len(monthNames) {
+			monthName = monthNames[i+1] + " Month"
+		} else {
+			monthName = fmt.Sprintf("Month +%d", i)
+		}
+
 		if !exists {
 			if err := s.createUsageEventsPartition(ctx, targetMonth); err != nil {
 				fmt.Printf("WARNING: Failed to create partition %s: %v\n", partitionName, err)
 				continue
-			}
-
-			monthNames := []string{"Current", "Next", "Future"}
-			monthName := "Month"
-			if i < len(monthNames) {
-				monthName = monthNames[i] + " Month"
-			} else {
-				monthName = fmt.Sprintf("Month +%d", i)
 			}
 			results = append(results, MaintenanceResult{
 				Action:    fmt.Sprintf("[usage_events] Create %s Month", monthName),
@@ -184,13 +185,6 @@ func (s *MaintenanceService) maintainUsageEventsPartitions(ctx context.Context, 
 				Timestamp: time.Now(),
 			})
 		} else {
-			monthNames := []string{"Current", "Next", "Future"}
-			monthName := "Month"
-			if i < len(monthNames) {
-				monthName = monthNames[i] + " Month"
-			} else {
-				monthName = fmt.Sprintf("Month +%d", i)
-			}
 			results = append(results, MaintenanceResult{
 				Action:    fmt.Sprintf("[usage_events] Create %s Month", monthName),
 				Result:    fmt.Sprintf("Partition already exists: %s", partitionName),
@@ -298,7 +292,7 @@ func (s *MaintenanceService) getTablePartitions(ctx context.Context, tableName s
 	query := `
 		SELECT tablename 
 		FROM pg_tables 
-		WHERE schemaname = 'public' 
+		WHERE schemaname = 'llm_meter' 
 		  AND tablename LIKE $1 
 		ORDER BY tablename
 	`
@@ -329,7 +323,7 @@ func (s *MaintenanceService) createUsageEventsPartition(ctx context.Context, tar
 
 	// Create partition
 	createQuery := fmt.Sprintf(`
-		CREATE TABLE IF NOT EXISTS %s PARTITION OF usage_events
+		CREATE TABLE IF NOT EXISTS llm_meter.%s PARTITION OF llm_meter.usage_events
 		FOR VALUES FROM ('%s') TO ('%s')
 	`, partitionName, startDate.Format("2006-01-02 15:04:05-07"), endDate.Format("2006-01-02 15:04:05-07"))
 
@@ -339,7 +333,7 @@ func (s *MaintenanceService) createUsageEventsPartition(ctx context.Context, tar
 
 	// Create customer_id index
 	customerIdxQuery := fmt.Sprintf(`
-		CREATE INDEX IF NOT EXISTS %s ON %s(customer_id)
+		CREATE INDEX IF NOT EXISTS %s ON llm_meter.%s(customer_id)
 	`, partitionName+"_customer_idx", partitionName)
 
 	if _, err := s.db.Exec(ctx, customerIdxQuery); err != nil {
@@ -348,7 +342,7 @@ func (s *MaintenanceService) createUsageEventsPartition(ctx context.Context, tar
 
 	// Create aggregators GIN index
 	aggIdxQuery := fmt.Sprintf(`
-		CREATE INDEX IF NOT EXISTS %s ON %s USING GIN(aggregators jsonb_path_ops)
+		CREATE INDEX IF NOT EXISTS %s ON llm_meter.%s USING GIN(aggregators jsonb_path_ops)
 	`, partitionName+"_agg_idx", partitionName)
 
 	if _, err := s.db.Exec(ctx, aggIdxQuery); err != nil {
@@ -366,7 +360,7 @@ func (s *MaintenanceService) createDailyCostAggregationsPartition(ctx context.Co
 
 	// Create partition
 	createQuery := fmt.Sprintf(`
-		CREATE TABLE IF NOT EXISTS %s PARTITION OF daily_cost_aggregations
+		CREATE TABLE IF NOT EXISTS llm_meter.%s PARTITION OF llm_meter.daily_cost_aggregations
 		FOR VALUES FROM ('%s') TO ('%s')
 	`, partitionName, startDate, endDate)
 
@@ -376,7 +370,7 @@ func (s *MaintenanceService) createDailyCostAggregationsPartition(ctx context.Co
 
 	// Create customer_id, date index
 	custDateIdxQuery := fmt.Sprintf(`
-		CREATE INDEX IF NOT EXISTS %s ON %s(customer_id, date)
+		CREATE INDEX IF NOT EXISTS %s ON llm_meter.%s(customer_id, date)
 	`, partitionName+"_cust_date_idx", partitionName)
 
 	if _, err := s.db.Exec(ctx, custDateIdxQuery); err != nil {
@@ -385,7 +379,7 @@ func (s *MaintenanceService) createDailyCostAggregationsPartition(ctx context.Co
 
 	// Create aggregator_name index
 	aggNameIdxQuery := fmt.Sprintf(`
-		CREATE INDEX IF NOT EXISTS %s ON %s(aggregator_name)
+		CREATE INDEX IF NOT EXISTS %s ON llm_meter.%s(aggregator_name)
 	`, partitionName+"_agg_name_idx", partitionName)
 
 	if _, err := s.db.Exec(ctx, aggNameIdxQuery); err != nil {
@@ -397,7 +391,7 @@ func (s *MaintenanceService) createDailyCostAggregationsPartition(ctx context.Co
 
 // dropPartition drops a partition table
 func (s *MaintenanceService) dropPartition(ctx context.Context, partitionName string) error {
-	query := fmt.Sprintf("DROP TABLE IF EXISTS %s", partitionName)
+	query := fmt.Sprintf("DROP TABLE IF EXISTS llm_meter.%s", partitionName)
 	if _, err := s.db.Exec(ctx, query); err != nil {
 		return fmt.Errorf("failed to drop partition: %w", err)
 	}

@@ -24,7 +24,7 @@ func NewAggregatorRepository(db *pgxpool.Pool) AggregatorRepository {
 
 func (r *aggregatorRepository) Create(ctx context.Context, aggregator *models.Aggregator) error {
 	query := `
-		INSERT INTO aggregators (name, type, customer_id, metric_type)
+		INSERT INTO llm_meter.aggregators (name, type, customer_id, metric_type)
 		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (name, customer_id) DO NOTHING
 		RETURNING id
@@ -45,7 +45,7 @@ func (r *aggregatorRepository) CreateBulk(ctx context.Context, aggregators []*mo
 	}
 
 	query := `
-		INSERT INTO aggregators (name, type, customer_id, metric_type)
+		INSERT INTO llm_meter.aggregators (name, type, customer_id, metric_type)
 		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (name, customer_id) DO NOTHING
 		RETURNING id

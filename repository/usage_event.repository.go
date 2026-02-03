@@ -26,14 +26,14 @@ func (r *usageEventRepository) Create(ctx context.Context, event *models.UsageEv
 			SELECT 
 				input_cost_per_1m,
 				output_cost_per_1m
-			FROM llm_model
+			FROM llm_meter.llm_model
 			WHERE provider = $3::text
 			  AND model = $2::text
 			  AND $1::timestamptz >= effective_from
 			  AND (effective_to IS NULL OR $1::timestamptz < effective_to)
 			LIMIT 1
 		)
-		INSERT INTO usage_events (timestamp, model, provider_id, customer_id, input_tokens, output_tokens, cost, currency, aggregators)
+		INSERT INTO llm_meter.usage_events (timestamp, model, provider_id, customer_id, input_tokens, output_tokens, cost, currency, aggregators)
 		SELECT 
 			$1::timestamptz,
 			$2::text,
@@ -51,7 +51,7 @@ func (r *usageEventRepository) Create(ctx context.Context, event *models.UsageEv
 		FROM pricing p
 		RETURNING id, timestamp, cost
 	`
-	
+
 	err := r.db.QueryRow(ctx, query,
 		event.Timestamp,
 		event.Model,
@@ -62,11 +62,10 @@ func (r *usageEventRepository) Create(ctx context.Context, event *models.UsageEv
 		event.Currency,
 		event.Aggregators,
 	).Scan(&event.ID, &event.Timestamp, &event.Cost)
-	
+
 	if err != nil {
 		return fmt.Errorf("failed to create usage event: %w", err)
 	}
-	
+
 	return nil
 }
-

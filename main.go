@@ -45,6 +45,7 @@ func main() {
 	dashboardRepo := repository.NewDashboardRepository(dbPool.Pool)
 	aggregatorRepo := repository.NewAggregatorRepository(dbPool.Pool)
 	llmModelRepo := repository.NewLLMModelRepository(dbPool.Pool)
+	aggregationWatermarkRepo := repository.NewAggregationWatermarkRepository(dbPool.Pool)
 
 	maintenanceConfig := service.MaintenanceConfig{
 		UsageEventsRetentionMonths:    cfg.Maintenance.UsageEventsRetentionMonths,
@@ -62,8 +63,9 @@ func main() {
 		jobCreatorInterval,
 		cfg.JobCreator.BatchSize,
 		cfg.JobCreator.MaxBatches,
+		aggregationWatermarkRepo,
 	)
-	customerService := service.NewCustomerService(customerRepo)
+	customerService := service.NewCustomerService(customerRepo, aggregationWatermarkRepo)
 	usageEventService := service.NewUsageEventService(usageEventRepo, aggregatorRepo, llmModelRepo)
 	dashboardService := service.NewDashboardService(dashboardRepo)
 

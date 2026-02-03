@@ -22,7 +22,7 @@ func NewLLMModelRepository(db *pgxpool.Pool) LLMModelRepository {
 
 func (r *llmModelRepository) GetModelInfo(ctx context.Context, modelName string, provider string) (*models.LLMModel, error) {
 	query := `
-		SELECT * FROM llm_model WHERE model = $1 AND provider = $2
+		SELECT * FROM llm_meter.llm_model WHERE model = $1 AND provider = $2
 		LIMIT 1
 	`
 	var model models.LLMModel

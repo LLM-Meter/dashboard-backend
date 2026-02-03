@@ -46,7 +46,11 @@ func (s *usageEventService) CreateEvent(
 	}
 
 	aggregatorMap := req.Aggregators
-	aggregators := make([]*models.Aggregator, 0, len(aggregatorMap))
+	type AggregatorValue struct {
+		*models.Aggregator
+		Value string `json:"value"`
+	}
+	aggregatorValues := make([]AggregatorValue, 0, len(aggregatorMap))
 	for key := range aggregatorMap {
 		aggregator := &models.Aggregator{
 			Name:       key,
@@ -54,24 +58,33 @@ func (s *usageEventService) CreateEvent(
 			CustomerID: &customerID,
 			MetricType: aggregatorMap[key].MetricType,
 		}
-		aggregators = append(aggregators, aggregator)
+		aggregatorValues = append(aggregatorValues, AggregatorValue{Aggregator: aggregator, Value: aggregatorMap[key].Value})
 	}
+	modelMetricType := string(models.AggregatorTypeModel)
 	modelAggregator := &models.Aggregator{
-		Name:       req.Model,
+		Name:       string(models.AggregatorTypeModel),
 		Type:       models.AggregatorTypeModel,
 		CustomerID: &customerID,
-		MetricType: &llmModel.Model,
+		MetricType: &modelMetricType,
 	}
-	aggregators = append(aggregators, modelAggregator)
+	modelAggregatorValue := AggregatorValue{
+		Aggregator: modelAggregator,
+		Value:      req.Model,
+	}
+	aggregatorValues = append(aggregatorValues, modelAggregatorValue)
 
+	aggregators := make([]*models.Aggregator, 0, len(aggregatorValues))
+	for _, aggregatorValue := range aggregatorValues {
+		aggregators = append(aggregators, aggregatorValue.Aggregator)
+	}
 	err = s.aggregatorRepo.CreateBulk(ctx, aggregators)
 	if err != nil {
 		return fmt.Errorf("failed to create aggregators: %w", err)
 	}
 
 	aggregatorsMap := make(map[string]string)
-	for _, aggregator := range aggregators {
-		aggregatorsMap[aggregator.Name] = req.Aggregators[aggregator.Name].Value
+	for _, aggregatorValue := range aggregatorValues {
+		aggregatorsMap[aggregatorValue.Name] = aggregatorValue.Value
 	}
 
 	return s.repo.Create(ctx, &models.UsageEvent{

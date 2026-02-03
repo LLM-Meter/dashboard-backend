@@ -3,7 +3,7 @@
 -- ============================================================================
 
 -- Common LLM models with pricing
-INSERT INTO llm_model (provider, model, input_cost_per_1m, output_cost_per_1m, effective_from, effective_to) VALUES
+INSERT INTO llm_meter.llm_model (provider, model, input_cost_per_1m, output_cost_per_1m, effective_from, effective_to) VALUES
 ('openai', 'gpt-4o', 5.00, 15.00, '2024-05-13 00:00:00Z', NULL),
 ('openai', 'gpt-4-turbo', 10.00, 30.00, '2023-11-06 00:00:00Z', NULL),
 ('openai', 'gpt-3.5-turbo', 0.50, 1.50, '2024-01-25 00:00:00Z', NULL),
