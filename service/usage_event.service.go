@@ -73,6 +73,19 @@ func (s *usageEventService) CreateEvent(
 	}
 	aggregatorValues = append(aggregatorValues, modelAggregatorValue)
 
+	providerMetricType := string(models.AggregatorTypeProvider)
+	providerAggregator := &models.Aggregator{
+		Name:       string(models.AggregatorTypeProvider),
+		Type:       models.AggregatorTypeProvider,
+		CustomerID: &customerID,
+		MetricType: &providerMetricType,
+	}
+	providerAggregatorValue := AggregatorValue{
+		Aggregator: providerAggregator,
+		Value:      req.ProviderID,
+	}
+	aggregatorValues = append(aggregatorValues, providerAggregatorValue)
+
 	aggregators := make([]*models.Aggregator, 0, len(aggregatorValues))
 	for _, aggregatorValue := range aggregatorValues {
 		aggregators = append(aggregators, aggregatorValue.Aggregator)

@@ -3,8 +3,9 @@ package models
 type AggregatorType string
 
 const (
-	AggregatorTypeModel  AggregatorType = "model"
-	AggregatorTypeMetric AggregatorType = "metric"
+	AggregatorTypeModel    AggregatorType = "model"
+	AggregatorTypeMetric   AggregatorType = "metric"
+	AggregatorTypeProvider AggregatorType = "provider"
 )
 
 type Aggregator struct {
