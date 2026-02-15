@@ -46,6 +46,7 @@ type DatabaseConfig struct {
 	MinConns        int
 	MaxConnLifetime int
 	MaxConnIdleTime int
+	Debug           bool // when true, log every query (SQL + args) to stdout
 }
 
 var instance *Config
@@ -77,6 +78,7 @@ func loadConfig() *Config {
 			MinConns:        getEnvAsInt("DB_MIN_CONNS", 5),
 			MaxConnLifetime: getEnvAsInt("DB_MAX_CONN_LIFETIME", 3600),
 			MaxConnIdleTime: getEnvAsInt("DB_MAX_CONN_IDLE_TIME", 600),
+			Debug:           getEnv("DB_DEBUG", "") == "1" || getEnv("DB_DEBUG", "") == "true",
 		},
 		Maintenance: MaintenanceConfig{
 			UsageEventsRetentionMonths:    getEnvAsInt("MAINTENANCE_USAGE_EVENTS_RETENTION_MONTHS", 6),

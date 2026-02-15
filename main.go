@@ -57,6 +57,7 @@ func main() {
 	maintenanceService := service.NewMaintenanceService(dbPool.Pool, maintenanceConfig)
 
 	jobCreatorInterval := time.Duration(cfg.JobCreator.IntervalMinutes) * time.Minute
+
 	jobCreatorService := service.NewJobCreatorService(
 		dbPool.Pool,
 		riverClient,
@@ -67,7 +68,7 @@ func main() {
 	)
 	customerService := service.NewCustomerService(customerRepo, aggregationWatermarkRepo)
 	usageEventService := service.NewUsageEventService(usageEventRepo, aggregatorRepo, llmModelRepo)
-	dashboardService := service.NewDashboardService(dashboardRepo)
+	dashboardService := service.NewDashboardService(dashboardRepo, dbPool.Pool)
 
 	authMiddleware := appmiddleware.NewAuthMiddleware(customerRepo)
 	customerHandler := handler.NewCustomerHandler(customerService)

@@ -134,7 +134,5 @@ func (w *AggregationWorker) Work(ctx context.Context, job *river.Job[Aggregation
 		return fmt.Errorf("failed to commit transaction: %w", err)
 	}
 
-	fmt.Println("aggregation worker completed for customer", job.Args.CustomerID)
-
 	return nil
 }

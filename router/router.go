@@ -52,7 +52,7 @@ func (router *Router) Setup() *chi.Mux {
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Mount("/customers", router.customerRouter.Routes())
 		r.Mount("/usage-events", router.usageEventRouter.Routes())
-		// r.Mount("/dashboard", router.dashboardRouter.Routes())
+		r.Mount("/dashboard", router.dashboardRouter.Routes())
 	})
 
 	return r

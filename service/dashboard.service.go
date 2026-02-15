@@ -2,60 +2,322 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"time"
+	"sync"
 
 	"github.com/LLM-Meter/dashboard-backend/dtos"
-	"github.com/LLM-Meter/dashboard-backend/models"
 	"github.com/LLM-Meter/dashboard-backend/repository"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type DashboardService interface {
-	GetTopCostsByAggregator(ctx context.Context, customerID int64, aggregatorName string, startDate, endDate time.Time, limit int) ([]models.DailyCostAggregation, error)
+	GetCostOverview(ctx context.Context, customerID int64, req *dtos.CostOverviewRequest) (*dtos.CostOverviewResponse, error)
 }
 
 type dashboardService struct {
 	repo repository.DashboardRepository
+	db   *pgxpool.Pool
 }
 
-func NewDashboardService(repo repository.DashboardRepository) DashboardService {
-	return &dashboardService{repo: repo}
+func NewDashboardService(repo repository.DashboardRepository, db *pgxpool.Pool) DashboardService {
+	return &dashboardService{repo: repo, db: db}
 }
 
-func (s *dashboardService) GetTopCostsByAggregator(ctx context.Context, customerID int64, aggregatorName string, startDate, endDate time.Time, limit int) ([]models.DailyCostAggregation, error) {
+func (s *dashboardService) GetCostOverview(ctx context.Context, customerID int64, req *dtos.CostOverviewRequest) (*dtos.CostOverviewResponse, error) {
 	if customerID == 0 {
 		return nil, fmt.Errorf("customer_id is required")
 	}
-	if aggregatorName == "" {
-		return nil, fmt.Errorf("aggregator_name is required")
-	}
-	if limit <= 0 || limit > 100 {
-		limit = 5
+	if req == nil {
+		return nil, fmt.Errorf("request is required")
 	}
 
-	if startDate.IsZero() {
-		startDate = time.Now().AddDate(0, 0, -30)
+	n := len(req.Cards)
+	cards := make([]dtos.CostOverviewCardResponse, n)
+	errsCh := make(chan error, n)
+	var wg sync.WaitGroup
+	for i, card := range req.Cards {
+		i, card := i, card
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var result dtos.CostOverviewCardResponse
+			switch card.CardType {
+			case "provider":
+				providerCard, err := s.getCostSummaryProviderCard(ctx, req.StartDate, req.EndDate, customerID, card.ProviderName)
+				if err != nil {
+					errsCh <- err
+					return
+				}
+				result = providerCard
+			case "dimension":
+				dimensionCard, err := s.getCostSummaryDimensionCard(ctx, req.StartDate, req.EndDate, customerID, card.DimensionName)
+				if err != nil {
+					errsCh <- err
+					return
+				}
+				result = dimensionCard
+			default:
+				errsCh <- fmt.Errorf("invalid card type: %s", card.CardType)
+				return
+			}
+			cards[i] = result
+		}()
 	}
-	if endDate.IsZero() {
-		endDate = time.Now()
+	wg.Wait()
+	close(errsCh)
+	var allErrs []error
+	for err := range errsCh {
+		allErrs = append(allErrs, err)
 	}
-
-	return s.repo.GetTopCostsByAggregator(ctx, customerID, aggregatorName, startDate, endDate, limit)
+	if len(allErrs) > 0 {
+		return nil, errors.Join(allErrs...)
+	}
+	return &dtos.CostOverviewResponse{Cards: cards}, nil
 }
 
-func (s *dashboardService) GetCostSummaryCards(ctx context.Context, customerID int64) ([]dtos.CostSummaryCardsResponse, error) {
-	// query := `
+func (s *dashboardService) getCostSummaryDimensionCard(ctx context.Context, startDate, endDate string, customerID int64, dimension string) (dtos.CostOverviewDimensionCardResponse, error) {
+	query :=
+		`
+		with vars as (
+			select 
+				$1::DATE as start_date,
+				$2::DATE as end_date,
+				$3::bigint as customer_id,
+				$4::text as dimension_name
+		),
 
-	// 	SELECT
-	// 		aggregator_name,
-	// 		SUM(cost) as total_cost
-	// 	FROM llm_meter.daily_cost_aggregations
-	// 	WHERE customer_id = $1
-	// 	GROUP BY aggregator_name
-	// `
-	// rows, err := s.repo.db.Query(ctx, query, customerID)
-	// if err != nil {
-	// 	return nil, fmt.Errorf("failed to query cost summary cards: %w", err)
-	// }
-	return nil, nil
+		cost_aggregations_current_period as (
+			select * from llm_meter.daily_cost_aggregations, vars
+			where daily_cost_aggregations.customer_id = vars.customer_id
+			and (aggregator_name != 'provider')
+			and date between vars.start_date and vars.end_date 
+		),
+
+		cost_aggregations_previous_period as (
+			select * from llm_meter.daily_cost_aggregations, vars
+			where daily_cost_aggregations.customer_id = vars.customer_id
+			and (aggregator_name != 'provider')
+			and date between 
+			(vars.start_date - (end_date - start_date) - interval '1 day') and 
+			(start_date - interval '1 day')
+		),
+
+
+
+		dimension_cost_breakdown_current as (
+			select ca.aggregator_value as dimension, SUM(ca.cost) as cost 
+			from cost_aggregations_current_period ca, vars
+			where ca.aggregator_name = vars.dimension_name
+			group by ca.aggregator_value
+		),
+
+
+		dimension_cost_breakdown_previous as (
+			select ca.aggregator_value as dimension, SUM(ca.cost) as cost 
+			from cost_aggregations_previous_period ca, vars
+			where ca.aggregator_name = vars.dimension_name
+			group by ca.aggregator_value
+		),
+
+
+		dimension_cost_breakdown_and_delta as (
+			select 
+				case
+					when prev.cost is null or prev.cost = 0 then null
+					else (cur.cost - prev.cost) / prev.cost
+				end as dimension_cost_delta,
+				cur.dimension as dimension,
+				cur.cost as cost
+			from dimension_cost_breakdown_current cur left join 
+			dimension_cost_breakdown_previous prev on cur.dimension = prev.dimension
+		)
+
+
+		select 
+			dimension,
+			cost,
+			dimension_cost_delta
+		from dimension_cost_breakdown_and_delta order by cost desc limit 5;
+		
+	`
+
+	type SQLRow struct {
+		Dimension          string   `json:"dimension"`
+		Cost               float64  `json:"cost"`
+		DimensionCostDelta *float64 `json:"dimension_cost_delta"` // NULL when no previous period
+	}
+	rowsResult, err := s.db.Query(ctx, query, startDate, endDate, customerID, dimension)
+	if err != nil {
+		return dtos.CostOverviewDimensionCardResponse{}, fmt.Errorf("failed to query cost summary dimension card: %w", err)
+	}
+	defer rowsResult.Close()
+	var rows []SQLRow
+	for rowsResult.Next() {
+		var row SQLRow
+		if err := rowsResult.Scan(&row.Dimension, &row.Cost, &row.DimensionCostDelta); err != nil {
+			return dtos.CostOverviewDimensionCardResponse{}, fmt.Errorf("failed to scan dimension row: %w", err)
+		}
+		rows = append(rows, row)
+	}
+	if err := rowsResult.Err(); err != nil {
+		return dtos.CostOverviewDimensionCardResponse{}, fmt.Errorf("error iterating dimension rows: %w", err)
+	}
+
+	var card dtos.CostOverviewDimensionCardResponse
+	card.DimensionValueCosts = make([]dtos.CostOverviewDimensionRow, len(rows))
+	card.Dimension = dimension
+	card.CardType = "dimension"
+	for index, row := range rows {
+		delta := 0.0
+		if row.DimensionCostDelta != nil {
+			delta = *row.DimensionCostDelta
+		}
+		card.DimensionValueCosts[index] = dtos.CostOverviewDimensionRow{
+			DimensionValue:      row.Dimension,
+			Cost:                row.Cost,
+			DeltaFromLastPeriod: delta,
+		}
+	}
+	return card, nil
+}
+
+func (s *dashboardService) getCostSummaryProviderCard(ctx context.Context, startDate, endDate string, customerID int64, provider string) (dtos.CostOverviewProviderCardResponse, error) {
+
+	query :=
+		`
+		with vars as (
+			select 
+				$1::DATE as start_date,
+				$2::DATE as end_date,
+				$3::bigint as customer_id,
+				$4::text as provider
+		),
+
+		cost_aggregations_current_period as (
+			select * from llm_meter.daily_cost_aggregations, vars
+			where daily_cost_aggregations.customer_id = vars.customer_id
+			and (aggregator_name = 'provider' or aggregator_name = 'model')
+			and date between vars.start_date and vars.end_date 
+		),
+
+		cost_aggregations_previous_period as (
+			select * from llm_meter.daily_cost_aggregations, vars
+			where daily_cost_aggregations.customer_id = vars.customer_id
+			and (aggregator_name = 'provider' or aggregator_name = 'model')
+			and date between 
+			(vars.start_date - (end_date - start_date) - interval '1 day') and 
+			(start_date - interval '1 day')
+		),
+
+		total_provider_cost_current as (
+			select SUM(cost) as total from cost_aggregations_current_period, vars
+			where aggregator_name = 'provider'
+			and aggregator_value = vars.provider
+		),
+
+		total_provider_cost_previous as (
+			select SUM(cost) as total from cost_aggregations_previous_period, vars
+			where aggregator_name = 'provider'
+			and aggregator_value = vars.provider
+		),
+
+
+		total_provider_cost_delta as (
+			select 
+				case
+					when prev.total is null or prev.total = 0 then null
+					else (cur.total - prev.total) / prev.total
+				end as delta
+			from total_provider_cost_current cur, total_provider_cost_previous prev
+		),
+
+
+		model_cost_breakdown_current as (
+			select ca.aggregator_value as model, SUM(ca.cost) as cost 
+			from cost_aggregations_current_period ca join llm_meter.llm_model lm
+			on ca.aggregator_value = lm.model, vars
+			where ca.aggregator_name = 'model' and lm.provider = vars.provider
+			group by ca.aggregator_value
+		),
+
+
+		model_cost_breakdown_previous as (
+			select ca.aggregator_value as model, SUM(ca.cost) as cost 
+			from cost_aggregations_previous_period ca join llm_meter.llm_model lm
+			on ca.aggregator_value = lm.model, vars
+			where ca.aggregator_name = 'model' and lm.provider = vars.provider
+			group by ca.aggregator_value
+		),
+
+
+		model_cost_breakdown_and_delta as (
+			select 
+				case
+					when prev.cost is null or prev.cost = 0 then null
+					else (cur.cost - prev.cost) / prev.cost
+				end as model_cost_delta,
+				cur.model as model,
+				cur.cost as cost
+			from model_cost_breakdown_current cur left join 
+			model_cost_breakdown_previous prev on cur.model = prev.model
+		)
+
+		select 
+			total_provider_cost_current.total as total_provider_cost,
+			total_provider_cost_delta.delta as total_provider_cost_delta,
+			model_cost_breakdown_and_delta.*
+
+		from model_cost_breakdown_and_delta, total_provider_cost_current, total_provider_cost_delta;
+	`
+
+	type SQLRow struct {
+		TotalProviderCost      float64  `json:"total_provider_cost"`
+		TotalProviderCostDelta *float64 `json:"total_provider_cost_delta"` // NULL when no previous period
+		ModelCostDelta         *float64 `json:"model_cost_delta"`          // NULL when no previous period
+		Model                  string   `json:"model"`
+		Cost                   float64  `json:"cost"`
+	}
+
+	rowsResult, err := s.db.Query(ctx, query, startDate, endDate, customerID, provider)
+	if err != nil {
+		return dtos.CostOverviewProviderCardResponse{}, fmt.Errorf("failed to query cost summary provider card: %w", err)
+	}
+	defer rowsResult.Close()
+	var rows []SQLRow
+	for rowsResult.Next() {
+		var row SQLRow
+		if err := rowsResult.Scan(&row.TotalProviderCost, &row.TotalProviderCostDelta, &row.ModelCostDelta, &row.Model, &row.Cost); err != nil {
+			return dtos.CostOverviewProviderCardResponse{}, fmt.Errorf("failed to scan provider row: %w", err)
+		}
+		rows = append(rows, row)
+	}
+	if err := rowsResult.Err(); err != nil {
+		return dtos.CostOverviewProviderCardResponse{}, fmt.Errorf("error iterating provider rows: %w", err)
+	}
+
+	var card dtos.CostOverviewProviderCardResponse
+	card.ProviderID = provider
+	card.CardType = "provider"
+	card.ModelBreakdown = make([]dtos.CostOverviewModelCost, 0, len(rows))
+	for _, row := range rows {
+		if card.TotalCost == 0 {
+			card.TotalCost = row.TotalProviderCost
+			totalDelta := 0.0
+			if row.TotalProviderCostDelta != nil {
+				totalDelta = *row.TotalProviderCostDelta
+			}
+			card.DeltaFromLastPeriod = totalDelta
+		}
+		modelDelta := 0.0
+		if row.ModelCostDelta != nil {
+			modelDelta = *row.ModelCostDelta
+		}
+		card.ModelBreakdown = append(card.ModelBreakdown, dtos.CostOverviewModelCost{
+			ModelName:           row.Model,
+			TotalCost:           row.Cost,
+			DeltaFromLastPeriod: modelDelta,
+		})
+	}
+	return card, nil
 }
