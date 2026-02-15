@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.com/LLM-Meter/dashboard-backend/dtos"
@@ -81,10 +82,10 @@ func (h *DashboardHandler) GetAICostTimeseriesByDimension(w http.ResponseWriter,
 		return
 	}
 
-	req := dtos.AICostTimeseriesByDimensionRequest{
-		StartDate: r.URL.Query().Get("start_date"),
-		EndDate:   r.URL.Query().Get("end_date"),
-		Dimension: r.URL.Query().Get("dimension"),
+	var req dtos.AICostTimeseriesByDimensionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		RespondWithError(w, http.StatusBadRequest, "Invalid request body")
+		return
 	}
 
 	if errs := ValidateStruct(&req); len(errs) > 0 {
@@ -94,6 +95,7 @@ func (h *DashboardHandler) GetAICostTimeseriesByDimension(w http.ResponseWriter,
 
 	resp, err := h.service.GetAICostTimeseriesByDimension(r.Context(), customerID, &req)
 	if err != nil {
+		fmt.Println("error", err)
 		RespondWithInternalError(w)
 		return
 	}

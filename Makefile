@@ -54,8 +54,22 @@ deps: ## Download dependencies
 
 migrate: ## Run database migrations
 	@echo "Running migrations..."
-	@psql -U postgres -d llm_meter -f migrations/init_schema.sql
-	@psql -U postgres -d llm_meter -f migrations/seed_data.sql
+	@if docker exec llm-meter-db-dev sh -lc 'exit 0' >/dev/null 2>&1; then \
+		echo "Using Docker dev database container: llm-meter-db-dev"; \
+		docker exec -i llm-meter-db-dev sh -lc 'psql -v ON_ERROR_STOP=1 --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB" -f /docker-entrypoint-initdb.d/migrations/init_schema.sql'; \
+		docker exec -i llm-meter-db-dev sh -lc 'psql -v ON_ERROR_STOP=1 --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB" -f /docker-entrypoint-initdb.d/migrations/alter_aggregators_add_possible_values.sql'; \
+		docker exec -i llm-meter-db-dev sh -lc 'psql -v ON_ERROR_STOP=1 --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB" -f /docker-entrypoint-initdb.d/migrations/seed_data.sql'; \
+	elif docker exec llm-meter-db sh -lc 'exit 0' >/dev/null 2>&1; then \
+		echo "Using Docker database container: llm-meter-db"; \
+		docker exec -i llm-meter-db sh -lc 'psql -v ON_ERROR_STOP=1 --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB" -f /docker-entrypoint-initdb.d/migrations/init_schema.sql'; \
+		docker exec -i llm-meter-db sh -lc 'psql -v ON_ERROR_STOP=1 --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB" -f /docker-entrypoint-initdb.d/migrations/alter_aggregators_add_possible_values.sql'; \
+		docker exec -i llm-meter-db sh -lc 'psql -v ON_ERROR_STOP=1 --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB" -f /docker-entrypoint-initdb.d/migrations/seed_data.sql'; \
+	else \
+		echo "No Docker DB container found. Falling back to local psql."; \
+		psql -v ON_ERROR_STOP=1 -U $${DB_USER:-postgres} -d $${DB_NAME:-llm_meter} -f migrations/init_schema.sql; \
+		psql -v ON_ERROR_STOP=1 -U $${DB_USER:-postgres} -d $${DB_NAME:-llm_meter} -f migrations/alter_aggregators_add_possible_values.sql; \
+		psql -v ON_ERROR_STOP=1 -U $${DB_USER:-postgres} -d $${DB_NAME:-llm_meter} -f migrations/seed_data.sql; \
+	fi
 	@echo "Migrations complete"
 	@echo "Note: River tables will be auto-migrated by the application on startup"
 

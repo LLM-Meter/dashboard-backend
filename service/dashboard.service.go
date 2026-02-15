@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/LLM-Meter/dashboard-backend/dtos"
+	"github.com/LLM-Meter/dashboard-backend/repository"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -18,11 +19,12 @@ type DashboardService interface {
 }
 
 type dashboardService struct {
-	db *pgxpool.Pool
+	db                   *pgxpool.Pool
+	aggregatorRepository repository.AggregatorRepository
 }
 
-func NewDashboardService(db *pgxpool.Pool) DashboardService {
-	return &dashboardService{db: db}
+func NewDashboardService(db *pgxpool.Pool, aggregatorRepository repository.AggregatorRepository) DashboardService {
+	return &dashboardService{db: db, aggregatorRepository: aggregatorRepository}
 }
 
 func (s *dashboardService) GetCostOverview(ctx context.Context, customerID int64, req *dtos.CostOverviewRequest) (*dtos.CostOverviewResponse, error) {
@@ -385,66 +387,96 @@ func (s *dashboardService) GetAICostTimeseriesByDimension(
 	req *dtos.AICostTimeseriesByDimensionRequest,
 ) (*dtos.AICostTimeseriesByDimensionResponse, error) {
 
-	// // 1. Get all dimension values for
+	possibleValues, err := s.aggregatorRepository.GetPossibleValues(ctx, customerID, req.Dimension)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get possible values for dimension %s: %w", req.Dimension, err)
+	}
+	possibleValuesMap := make(map[string]bool)
+	for _, value := range possibleValues {
+		if _, ok := possibleValuesMap[value]; !ok {
+			possibleValuesMap[value] = true
+		}
+	}
 
-	// query :=
-	// `
-	// 	select
-	// 		ca.aggregator_value as dimension_value,
-	// 	    COALESCE(SUM(ca.cost), 0) AS total_cost,
-	// 	    d.day_series::date AS date
-	// 	FROM
-	// 	    generate_series(
-	// 	        $1::date,
-	// 	        $2::date,
-	// 	        '1 day'::interval
-	// 	    ) AS d(day_series)
-	// 	LEFT JOIN
-	// 	    llm_meter.daily_cost_aggregations ca
-	// 	    ON ca.date::date = d.day_series::date and customer_id = $3::bigint and ca.aggregator_name = $4::text
-	// 	GROUP BY
-	// 	    d.day_series::date, ca.aggregator_value
-	// 	ORDER BY
-	// 	    d.day_series::date;
-	// `
+	query :=
+		`
+		select
+			ca.aggregator_value as dimension_value,
+		    COALESCE(SUM(ca.cost), 0) AS total_cost,
+		    d.day_series::date AS date
+		FROM
+		    generate_series(
+		        $1::date,
+		        $2::date,
+		        '1 day'::interval
+		    ) AS d(day_series)
+		LEFT JOIN
+		    llm_meter.daily_cost_aggregations ca
+		    ON ca.date::date = d.day_series::date and customer_id = $3::bigint and ca.aggregator_name = $4::text
+		GROUP BY
+		    d.day_series::date, ca.aggregator_value
+		ORDER BY
+		    d.day_series::date;
+	`
 
-	// type SQLRow struct {
-	// 	DimensionValue string  `json:"dimension_value"`
-	// 	TotalCost      float64 `json:"total_cost"`
-	// 	Date           time.Time `json:"date"`
-	// }
+	type SQLRow struct {
+		DimensionValue *string   `json:"dimension_value"`
+		TotalCost      float64   `json:"total_cost"`
+		Date           time.Time `json:"date"`
+	}
 
-	// rowsResult, err := s.db.Query(ctx, query, req.StartDate, req.EndDate, customerID, req.Dimension)
-	// if err != nil {
-	// 	return nil, fmt.Errorf("failed to query ai cost timeseries by dimension: %w", err)
-	// }
-	// defer rowsResult.Close()
-	// var rows []SQLRow
-	// for rowsResult.Next() {
-	// 	var row SQLRow
-	// 	if err := rowsResult.Scan(&row.DimensionValue, &row.TotalCost, &row.Date); err != nil {
-	// 		return nil, fmt.Errorf("failed to scan ai cost timeseries by dimension row: %w", err)
-	// 	}
-	// 	rows = append(rows, row)
-	// }
-	// if err := rowsResult.Err(); err != nil {
-	// 	return nil, fmt.Errorf("error iterating ai cost timeseries by dimension rows: %w", err)
-	// }
+	rowsResult, err := s.db.Query(ctx, query, req.StartDate, req.EndDate, customerID, req.Dimension)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query ai cost timeseries by dimension: %w", err)
+	}
+	defer rowsResult.Close()
+	var rows []SQLRow
+	for rowsResult.Next() {
+		var row SQLRow
+		if err := rowsResult.Scan(&row.DimensionValue, &row.TotalCost, &row.Date); err != nil {
+			return nil, fmt.Errorf("failed to scan ai cost timeseries by dimension row: %w", err)
+		}
+		rows = append(rows, row)
+		if row.DimensionValue != nil {
+			if _, ok := possibleValuesMap[*row.DimensionValue]; !ok {
+				possibleValues = append(possibleValues, *row.DimensionValue)
+				possibleValuesMap[*row.DimensionValue] = true
+			}
+		}
+	}
+	if err := rowsResult.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating ai cost timeseries by dimension rows: %w", err)
+	}
 
-	// var response dtos.AICostTimeseriesByDimensionResponse
-	// response.CostTimeseries = make([]dtos.CostTimeseriesByDimensionDay, len(rows))
-	// for index, row := range rows {
-	// 	response.CostTimeseries[index] = dtos.CostTimeseriesByDimensionDay{
-	// 		Date: row.Date.Format("2006-01-02"),
-	// 		DimensionValues: []dtos.DimensionValueCost{
-	// 			{
-	// 				DimensionValue: row.DimensionValue,
-	// 				Cost: row.TotalCost,
-	// 			},
-	// 		},
-	// 	}
-	// }
-	// return &response, nil
+	// group rows by date
+	groupedRows := make(map[string][]SQLRow)
+	for _, row := range rows {
+		groupedRows[row.Date.Format("2006-01-02")] = append(groupedRows[row.Date.Format("2006-01-02")], row)
+	}
 
-	return nil, nil
+	var response dtos.AICostTimeseriesByDimensionResponse
+	response.CostTimeseries = make([]dtos.CostTimeseriesByDimensionDay, 0, len(groupedRows))
+
+	for date, rows := range groupedRows {
+		var day dtos.CostTimeseriesByDimensionDay
+		day.Date = date
+		day.DimensionValues = make([]dtos.DimensionValueCost, len(possibleValues))
+		for i, value := range possibleValues {
+
+			var cost float64
+			for _, row := range rows {
+				if row.DimensionValue != nil && *row.DimensionValue == value {
+					cost = row.TotalCost
+				}
+			}
+
+			day.DimensionValues[i] = dtos.DimensionValueCost{
+				DimensionValue: value,
+				Cost:           cost,
+			}
+		}
+		response.CostTimeseries = append(response.CostTimeseries, day)
+	}
+
+	return &response, nil
 }

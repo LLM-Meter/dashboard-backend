@@ -12,6 +12,7 @@ import (
 type AggregatorRepository interface {
 	Create(ctx context.Context, aggregator *models.Aggregator) error
 	CreateBulk(ctx context.Context, aggregators []*models.Aggregator) error
+	GetPossibleValues(ctx context.Context, customerID int64, dimension string) ([]string, error)
 }
 
 type aggregatorRepository struct {
@@ -72,4 +73,23 @@ func (r *aggregatorRepository) CreateBulk(ctx context.Context, aggregators []*mo
 	}
 
 	return nil
+}
+
+func (r *aggregatorRepository) GetPossibleValues(ctx context.Context, customerID int64, dimension string) ([]string, error) {
+	query := `
+		SELECT possible_values 
+		FROM llm_meter.aggregators
+		WHERE customer_id = $1 AND name = $2
+	`
+
+	var possibleValues []string
+	err := r.db.QueryRow(ctx, query, customerID, dimension).Scan(&possibleValues)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return []string{}, nil
+		}
+		return nil, fmt.Errorf("failed to get possible values for dimension %s: %w", dimension, err)
+	}
+
+	return possibleValues, nil
 }
