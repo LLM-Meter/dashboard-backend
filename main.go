@@ -42,7 +42,6 @@ func main() {
 
 	customerRepo := repository.NewCustomerRepository(dbPool.Pool)
 	usageEventRepo := repository.NewUsageEventRepository(dbPool.Pool)
-	dashboardRepo := repository.NewDashboardRepository(dbPool.Pool)
 	aggregatorRepo := repository.NewAggregatorRepository(dbPool.Pool)
 	llmModelRepo := repository.NewLLMModelRepository(dbPool.Pool)
 	aggregationWatermarkRepo := repository.NewAggregationWatermarkRepository(dbPool.Pool)
@@ -68,7 +67,7 @@ func main() {
 	)
 	customerService := service.NewCustomerService(customerRepo, aggregationWatermarkRepo)
 	usageEventService := service.NewUsageEventService(usageEventRepo, aggregatorRepo, llmModelRepo)
-	dashboardService := service.NewDashboardService(dashboardRepo, dbPool.Pool)
+	dashboardService := service.NewDashboardService(dbPool.Pool)
 
 	authMiddleware := appmiddleware.NewAuthMiddleware(customerRepo)
 	customerHandler := handler.NewCustomerHandler(customerService)

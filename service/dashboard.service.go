@@ -5,23 +5,23 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/LLM-Meter/dashboard-backend/dtos"
-	"github.com/LLM-Meter/dashboard-backend/repository"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type DashboardService interface {
 	GetCostOverview(ctx context.Context, customerID int64, req *dtos.CostOverviewRequest) (*dtos.CostOverviewResponse, error)
+	GetTotalCostTimeseries(ctx context.Context, customerID int64, req *dtos.TotalCostTimeseriesRequest) (*dtos.TotalCostTimeseriesResponse, error)
 }
 
 type dashboardService struct {
-	repo repository.DashboardRepository
-	db   *pgxpool.Pool
+	db *pgxpool.Pool
 }
 
-func NewDashboardService(repo repository.DashboardRepository, db *pgxpool.Pool) DashboardService {
-	return &dashboardService{repo: repo, db: db}
+func NewDashboardService(db *pgxpool.Pool) DashboardService {
+	return &dashboardService{db: db}
 }
 
 func (s *dashboardService) GetCostOverview(ctx context.Context, customerID int64, req *dtos.CostOverviewRequest) (*dtos.CostOverviewResponse, error) {
@@ -320,4 +320,61 @@ func (s *dashboardService) getCostSummaryProviderCard(ctx context.Context, start
 		})
 	}
 	return card, nil
+}
+
+func (s *dashboardService) GetTotalCostTimeseries(
+	ctx context.Context, customerID int64,
+	req *dtos.TotalCostTimeseriesRequest,
+) (*dtos.TotalCostTimeseriesResponse, error) {
+	query :=
+		`
+		SELECT
+    		COALESCE(SUM(ca.cost), 0) AS total_cost,
+    		d.day_series::date AS date
+		FROM
+    	generate_series(
+    	    $1::date,
+    	    $2::date,
+    	    '1 day'::interval
+    	) AS d(day_series)
+		LEFT JOIN
+    		llm_meter.daily_cost_aggregations ca
+    		ON ca.date::date = d.day_series::date and customer_id = $3::bigint
+		GROUP BY
+    	d.day_series::date
+		ORDER BY
+    	d.day_series::date;
+	`
+
+	type SQLRow struct {
+		Date      time.Time `json:"date"`
+		TotalCost float64   `json:"total_cost"`
+	}
+
+	rowsResult, err := s.db.Query(ctx, query, req.StartDate, req.EndDate, customerID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query total cost timeseries: %w", err)
+	}
+
+	var rows []SQLRow
+	for rowsResult.Next() {
+		var row SQLRow
+		if err := rowsResult.Scan(&row.TotalCost, &row.Date); err != nil {
+			return nil, fmt.Errorf("failed to scan total cost timeseries row: %w", err)
+		}
+		rows = append(rows, row)
+	}
+	if err := rowsResult.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating total cost timeseries rows: %w", err)
+	}
+
+	var response dtos.TotalCostTimeseriesResponse
+	response.CostTimeseries = make([]dtos.CostTimeseriesPoint, len(rows))
+	for index, row := range rows {
+		response.CostTimeseries[index] = dtos.CostTimeseriesPoint{
+			Date: row.Date.Format("2006-01-02"),
+			Cost: row.TotalCost,
+		}
+	}
+	return &response, nil
 }

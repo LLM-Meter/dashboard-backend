@@ -23,6 +23,7 @@ func (dr *DashboardRouter) Routes() chi.Router {
 	r.Use(dr.authMiddleware.Authenticate)
 
 	r.Get("/cost-overview", dr.handler.GetCostOverview)
+	r.Get("/total-cost-timeseries", dr.handler.GetTotalCostTimeseries)
 
 	return r
 }
