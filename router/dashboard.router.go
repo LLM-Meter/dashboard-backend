@@ -24,6 +24,7 @@ func (dr *DashboardRouter) Routes() chi.Router {
 
 	r.Get("/cost-overview", dr.handler.GetCostOverview)
 	r.Get("/total-cost-timeseries", dr.handler.GetTotalCostTimeseries)
+	r.Get("/ai-cost-timeseries-by-dimension", dr.handler.GetAICostTimeseriesByDimension)
 
 	return r
 }

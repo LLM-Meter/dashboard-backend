@@ -2,7 +2,6 @@ package handler
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 
 	"github.com/LLM-Meter/dashboard-backend/dtos"
@@ -69,7 +68,32 @@ func (h *DashboardHandler) GetTotalCostTimeseries(w http.ResponseWriter, r *http
 
 	resp, err := h.service.GetTotalCostTimeseries(r.Context(), customerID, &req)
 	if err != nil {
-		fmt.Println("error", err)
+		RespondWithInternalError(w)
+		return
+	}
+	RespondWithSuccess(w, resp)
+}
+
+func (h *DashboardHandler) GetAICostTimeseriesByDimension(w http.ResponseWriter, r *http.Request) {
+	customerID, ok := middleware.GetCustomerID(r.Context())
+	if !ok {
+		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	req := dtos.AICostTimeseriesByDimensionRequest{
+		StartDate: r.URL.Query().Get("start_date"),
+		EndDate:   r.URL.Query().Get("end_date"),
+		Dimension: r.URL.Query().Get("dimension"),
+	}
+
+	if errs := ValidateStruct(&req); len(errs) > 0 {
+		RespondWithValidationErrors(w, errs)
+		return
+	}
+
+	resp, err := h.service.GetAICostTimeseriesByDimension(r.Context(), customerID, &req)
+	if err != nil {
 		RespondWithInternalError(w)
 		return
 	}

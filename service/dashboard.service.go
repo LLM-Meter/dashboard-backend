@@ -14,6 +14,7 @@ import (
 type DashboardService interface {
 	GetCostOverview(ctx context.Context, customerID int64, req *dtos.CostOverviewRequest) (*dtos.CostOverviewResponse, error)
 	GetTotalCostTimeseries(ctx context.Context, customerID int64, req *dtos.TotalCostTimeseriesRequest) (*dtos.TotalCostTimeseriesResponse, error)
+	GetAICostTimeseriesByDimension(ctx context.Context, customerID int64, req *dtos.AICostTimeseriesByDimensionRequest) (*dtos.AICostTimeseriesByDimensionResponse, error)
 }
 
 type dashboardService struct {
@@ -377,4 +378,73 @@ func (s *dashboardService) GetTotalCostTimeseries(
 		}
 	}
 	return &response, nil
+}
+
+func (s *dashboardService) GetAICostTimeseriesByDimension(
+	ctx context.Context, customerID int64,
+	req *dtos.AICostTimeseriesByDimensionRequest,
+) (*dtos.AICostTimeseriesByDimensionResponse, error) {
+
+	// // 1. Get all dimension values for
+
+	// query :=
+	// `
+	// 	select
+	// 		ca.aggregator_value as dimension_value,
+	// 	    COALESCE(SUM(ca.cost), 0) AS total_cost,
+	// 	    d.day_series::date AS date
+	// 	FROM
+	// 	    generate_series(
+	// 	        $1::date,
+	// 	        $2::date,
+	// 	        '1 day'::interval
+	// 	    ) AS d(day_series)
+	// 	LEFT JOIN
+	// 	    llm_meter.daily_cost_aggregations ca
+	// 	    ON ca.date::date = d.day_series::date and customer_id = $3::bigint and ca.aggregator_name = $4::text
+	// 	GROUP BY
+	// 	    d.day_series::date, ca.aggregator_value
+	// 	ORDER BY
+	// 	    d.day_series::date;
+	// `
+
+	// type SQLRow struct {
+	// 	DimensionValue string  `json:"dimension_value"`
+	// 	TotalCost      float64 `json:"total_cost"`
+	// 	Date           time.Time `json:"date"`
+	// }
+
+	// rowsResult, err := s.db.Query(ctx, query, req.StartDate, req.EndDate, customerID, req.Dimension)
+	// if err != nil {
+	// 	return nil, fmt.Errorf("failed to query ai cost timeseries by dimension: %w", err)
+	// }
+	// defer rowsResult.Close()
+	// var rows []SQLRow
+	// for rowsResult.Next() {
+	// 	var row SQLRow
+	// 	if err := rowsResult.Scan(&row.DimensionValue, &row.TotalCost, &row.Date); err != nil {
+	// 		return nil, fmt.Errorf("failed to scan ai cost timeseries by dimension row: %w", err)
+	// 	}
+	// 	rows = append(rows, row)
+	// }
+	// if err := rowsResult.Err(); err != nil {
+	// 	return nil, fmt.Errorf("error iterating ai cost timeseries by dimension rows: %w", err)
+	// }
+
+	// var response dtos.AICostTimeseriesByDimensionResponse
+	// response.CostTimeseries = make([]dtos.CostTimeseriesByDimensionDay, len(rows))
+	// for index, row := range rows {
+	// 	response.CostTimeseries[index] = dtos.CostTimeseriesByDimensionDay{
+	// 		Date: row.Date.Format("2006-01-02"),
+	// 		DimensionValues: []dtos.DimensionValueCost{
+	// 			{
+	// 				DimensionValue: row.DimensionValue,
+	// 				Cost: row.TotalCost,
+	// 			},
+	// 		},
+	// 	}
+	// }
+	// return &response, nil
+
+	return nil, nil
 }
