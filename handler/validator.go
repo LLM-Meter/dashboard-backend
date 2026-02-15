@@ -49,6 +49,10 @@ func RespondWithValidationErrors(w http.ResponseWriter, errors []ValidationError
 	})
 }
 
+// ErrInternalServerError is the generic message returned for 500 responses.
+// Internal errors (e.g. DB, services) must not bubble up to the client.
+const ErrInternalServerError = "Internal server error"
+
 func RespondWithError(w http.ResponseWriter, statusCode int, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
@@ -56,6 +60,12 @@ func RespondWithError(w http.ResponseWriter, statusCode int, message string) {
 		"success": false,
 		"error":   message,
 	})
+}
+
+// RespondWithInternalError sends 500 with a generic message. Use for any internal
+// failure (DB, services, etc.) so implementation details are not exposed.
+func RespondWithInternalError(w http.ResponseWriter) {
+	RespondWithError(w, http.StatusInternalServerError, ErrInternalServerError)
 }
 
 func RespondWithSuccess(w http.ResponseWriter, data interface{}) {

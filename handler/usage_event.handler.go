@@ -37,7 +37,7 @@ func (h *UsageEventHandler) CreateEvent(w http.ResponseWriter, r *http.Request) 
 	}
 
 	if err := h.service.CreateEvent(r.Context(), customerID, &req); err != nil {
-		RespondWithError(w, http.StatusInternalServerError, err.Error())
+		RespondWithInternalError(w)
 		return
 	}
 

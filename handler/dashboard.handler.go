@@ -26,7 +26,7 @@ func (h *DashboardHandler) GetCostOverview(w http.ResponseWriter, r *http.Reques
 
 	var req dtos.CostOverviewRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		RespondWithError(w, http.StatusBadRequest, "Invalid request body: "+err.Error())
+		RespondWithError(w, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 
@@ -42,7 +42,7 @@ func (h *DashboardHandler) GetCostOverview(w http.ResponseWriter, r *http.Reques
 
 	resp, err := h.service.GetCostOverview(r.Context(), customerID, &req)
 	if err != nil {
-		RespondWithError(w, http.StatusInternalServerError, err.Error())
+		RespondWithInternalError(w)
 		return
 	}
 	RespondWithSuccess(w, resp)
