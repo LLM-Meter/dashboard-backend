@@ -16,6 +16,7 @@ type DashboardService interface {
 	GetCostOverview(ctx context.Context, customerID int64, req *dtos.CostOverviewRequest) (*dtos.CostOverviewResponse, error)
 	GetTotalCostTimeseries(ctx context.Context, customerID int64, req *dtos.TotalCostTimeseriesRequest) (*dtos.TotalCostTimeseriesResponse, error)
 	GetAICostTimeseriesByDimension(ctx context.Context, customerID int64, req *dtos.AICostTimeseriesByDimensionRequest) (*dtos.AICostTimeseriesByDimensionResponse, error)
+	GetTotalAICostByDimension(ctx context.Context, customerID int64, req *dtos.TotalAICostByDimensionRequest) (*dtos.TotalAICostByDimensionResponse, error)
 }
 
 type dashboardService struct {
@@ -478,5 +479,74 @@ func (s *dashboardService) GetAICostTimeseriesByDimension(
 		response.CostTimeseries = append(response.CostTimeseries, day)
 	}
 
+	return &response, nil
+}
+
+func (s *dashboardService) GetTotalAICostByDimension(ctx context.Context, customerID int64, req *dtos.TotalAICostByDimensionRequest) (*dtos.TotalAICostByDimensionResponse, error) {
+	possibleValues, err := s.aggregatorRepository.GetPossibleValues(ctx, customerID, req.Dimension)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get possible values for dimension %s: %w", req.Dimension, err)
+	}
+	possibleValuesMap := make(map[string]bool)
+	for _, value := range possibleValues {
+		if _, ok := possibleValuesMap[value]; !ok {
+			possibleValuesMap[value] = true
+		}
+	}
+
+	query :=
+		`
+		select
+			ca.aggregator_value as dimension_value,
+			COALESCE(SUM(ca.cost), 0) AS total_cost
+		from llm_meter.daily_cost_aggregations ca
+		where 
+			ca.customer_id = $1::bigint 
+			and ca.aggregator_name = $2::text 
+			and ca.date between $3::date and $4::date
+		group by ca.aggregator_value;
+	`
+
+	type SQLRow struct {
+		DimensionValue string  `json:"dimension_value"`
+		TotalCost      float64 `json:"total_cost"`
+	}
+
+	rowsResult, err := s.db.Query(ctx, query, customerID, req.Dimension, req.StartDate, req.EndDate)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query total ai cost by dimension: %w", err)
+	}
+	defer rowsResult.Close()
+	var rows []SQLRow
+	for rowsResult.Next() {
+		var row SQLRow
+		if err := rowsResult.Scan(&row.DimensionValue, &row.TotalCost); err != nil {
+			return nil, fmt.Errorf("failed to scan total ai cost by dimension row: %w", err)
+		}
+		rows = append(rows, row)
+		if _, ok := possibleValuesMap[row.DimensionValue]; !ok {
+			possibleValues = append(possibleValues, row.DimensionValue)
+			possibleValuesMap[row.DimensionValue] = true
+		}
+	}
+	if err := rowsResult.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating total ai cost by dimension rows: %w", err)
+	}
+
+	var response dtos.TotalAICostByDimensionResponse
+	response.TotalCost = make([]dtos.TotalCostByDimensionRow, len(possibleValues))
+	for i, value := range possibleValues {
+		var totalCost float64
+		for _, row := range rows {
+			if row.DimensionValue == value {
+				totalCost = row.TotalCost
+				break
+			}
+		}
+		response.TotalCost[i] = dtos.TotalCostByDimensionRow{
+			DimensionValue: value,
+			TotalCost:      totalCost,
+		}
+	}
 	return &response, nil
 }
