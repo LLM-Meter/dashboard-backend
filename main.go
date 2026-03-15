@@ -45,6 +45,9 @@ func main() {
 	aggregatorRepo := repository.NewAggregatorRepository(dbPool.Pool)
 	llmModelRepo := repository.NewLLMModelRepository(dbPool.Pool)
 	aggregationWatermarkRepo := repository.NewAggregationWatermarkRepository(dbPool.Pool)
+	overviewCardRepo := repository.NewOverviewCardRepository(dbPool.Pool)
+	timeseriesGraphRepo := repository.NewTimeseriesGraphRepository(dbPool.Pool)
+	topCostByDimensionGraphRepo := repository.NewTopCostByDimensionGraphRepository(dbPool.Pool)
 
 	maintenanceConfig := service.MaintenanceConfig{
 		UsageEventsRetentionMonths:    cfg.Maintenance.UsageEventsRetentionMonths,
@@ -67,7 +70,7 @@ func main() {
 	)
 	customerService := service.NewCustomerService(customerRepo, aggregationWatermarkRepo)
 	usageEventService := service.NewUsageEventService(usageEventRepo, aggregatorRepo, llmModelRepo)
-	dashboardService := service.NewDashboardService(dbPool.Pool, aggregatorRepo)
+	dashboardService := service.NewDashboardService(dbPool.Pool, aggregatorRepo, llmModelRepo, overviewCardRepo, timeseriesGraphRepo, topCostByDimensionGraphRepo)
 
 	authMiddleware := appmiddleware.NewAuthMiddleware(customerRepo)
 	customerHandler := handler.NewCustomerHandler(customerService)

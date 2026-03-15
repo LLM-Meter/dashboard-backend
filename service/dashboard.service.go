@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/LLM-Meter/dashboard-backend/dtos"
+	"github.com/LLM-Meter/dashboard-backend/models"
 	"github.com/LLM-Meter/dashboard-backend/repository"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -17,25 +18,43 @@ type DashboardService interface {
 	GetTotalCostTimeseries(ctx context.Context, customerID int64, req *dtos.TotalCostTimeseriesRequest) (*dtos.TotalCostTimeseriesResponse, error)
 	GetAICostTimeseriesByDimension(ctx context.Context, customerID int64, req *dtos.AICostTimeseriesByDimensionRequest) (*dtos.AICostTimeseriesByDimensionResponse, error)
 	GetTotalAICostByDimension(ctx context.Context, customerID int64, req *dtos.TotalAICostByDimensionRequest) (*dtos.TotalAICostByDimensionResponse, error)
+	GetLLMModels(ctx context.Context, customerID int64) (*dtos.GetLLMModelsResponse, error)
+	GetAggregators(ctx context.Context, customerID int64) (*dtos.GetAggregatorsResponse, error)
+	GetOverviewCards(ctx context.Context, customerID int64) (*dtos.GetOverviewCardsResponse, error)
+	CreateOverviewCard(ctx context.Context, customerID int64, req *dtos.CreateOverviewCardRequest) (*dtos.CreateOverviewCardResponse, error)
+	GetTimeseriesGraphs(ctx context.Context, customerID int64) (*dtos.GetTimeseriesGraphsResponse, error)
+	CreateTimeseriesGraph(ctx context.Context, customerID int64, req *dtos.CreateTimeseriesGraphRequest) (*dtos.CreateTimeseriesGraphResponse, error)
+	GetTopCostByDimensionGraphs(ctx context.Context, customerID int64) (*dtos.GetTopCostByDimensionGraphsResponse, error)
+	CreateTopCostByDimensionGraph(ctx context.Context, customerID int64, req *dtos.CreateTopCostByDimensionGraphRequest) (*dtos.CreateTopCostByDimensionGraphResponse, error)
 }
 
 type dashboardService struct {
-	db                   *pgxpool.Pool
-	aggregatorRepository repository.AggregatorRepository
+	db                                *pgxpool.Pool
+	aggregatorRepository              repository.AggregatorRepository
+	llmModelRepository                repository.LLMModelRepository
+	overviewCardRepository            repository.OverviewCardRepository
+	timeseriesGraphRepository         repository.TimeseriesGraphRepository
+	topCostByDimensionGraphRepository repository.TopCostByDimensionGraphRepository
 }
 
-func NewDashboardService(db *pgxpool.Pool, aggregatorRepository repository.AggregatorRepository) DashboardService {
-	return &dashboardService{db: db, aggregatorRepository: aggregatorRepository}
+func NewDashboardService(db *pgxpool.Pool,
+	aggregatorRepository repository.AggregatorRepository,
+	llmModelRepository repository.LLMModelRepository,
+	overviewCardRepository repository.OverviewCardRepository,
+	timeseriesGraphRepository repository.TimeseriesGraphRepository,
+	topCostByDimensionGraphRepository repository.TopCostByDimensionGraphRepository,
+) DashboardService {
+	return &dashboardService{
+		db:                                db,
+		aggregatorRepository:              aggregatorRepository,
+		llmModelRepository:                llmModelRepository,
+		overviewCardRepository:            overviewCardRepository,
+		timeseriesGraphRepository:         timeseriesGraphRepository,
+		topCostByDimensionGraphRepository: topCostByDimensionGraphRepository,
+	}
 }
 
 func (s *dashboardService) GetCostOverview(ctx context.Context, customerID int64, req *dtos.CostOverviewRequest) (*dtos.CostOverviewResponse, error) {
-	if customerID == 0 {
-		return nil, fmt.Errorf("customer_id is required")
-	}
-	if req == nil {
-		return nil, fmt.Errorf("request is required")
-	}
-
 	n := len(req.Cards)
 	cards := make([]dtos.CostOverviewCardResponse, n)
 	errsCh := make(chan error, n)
@@ -549,4 +568,120 @@ func (s *dashboardService) GetTotalAICostByDimension(ctx context.Context, custom
 		}
 	}
 	return &response, nil
+}
+
+func (s *dashboardService) GetLLMModels(ctx context.Context, customerID int64) (*dtos.GetLLMModelsResponse, error) {
+	llmModels, err := s.llmModelRepository.GetAll(ctx, customerID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get llm models: %w", err)
+	}
+
+	var response dtos.GetLLMModelsResponse
+	response.Models = make([]models.LLMModel, len(llmModels))
+	for i, llmModel := range llmModels {
+		response.Models[i] = *llmModel
+	}
+	return &response, nil
+}
+
+func (s *dashboardService) GetAggregators(ctx context.Context, customerID int64) (*dtos.GetAggregatorsResponse, error) {
+	aggregators, err := s.aggregatorRepository.GetAll(ctx, customerID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get aggregators: %w", err)
+	}
+
+	var response dtos.GetAggregatorsResponse
+	response.Aggregators = make([]models.Aggregator, len(aggregators))
+	for i, aggregator := range aggregators {
+		response.Aggregators[i] = *aggregator
+	}
+	return &response, nil
+}
+
+func (s *dashboardService) GetOverviewCards(ctx context.Context, customerID int64) (*dtos.GetOverviewCardsResponse, error) {
+	cards, err := s.overviewCardRepository.GetAll(ctx, customerID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get overview cards: %w", err)
+	}
+
+	var response dtos.GetOverviewCardsResponse
+	response.OverviewCards = make([]models.OverviewCard, len(cards))
+	for i, card := range cards {
+		response.OverviewCards[i] = *card
+	}
+	return &response, nil
+}
+
+func (s *dashboardService) CreateOverviewCard(ctx context.Context, customerID int64, req *dtos.CreateOverviewCardRequest) (*dtos.CreateOverviewCardResponse, error) {
+	card := &models.OverviewCard{
+		CustomerID:       customerID,
+		CardType:         req.CardType,
+		CardName:         req.CardName,
+		GroupByDimension: req.GroupByDimension,
+		Index:            req.Index,
+	}
+
+	if err := s.overviewCardRepository.Create(ctx, card); err != nil {
+		return nil, fmt.Errorf("failed to create overview card: %w", err)
+	}
+
+	return &dtos.CreateOverviewCardResponse{OverviewCard: *card}, nil
+}
+
+func (s *dashboardService) GetTimeseriesGraphs(ctx context.Context, customerID int64) (*dtos.GetTimeseriesGraphsResponse, error) {
+	graphs, err := s.timeseriesGraphRepository.GetAll(ctx, customerID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get timeseries graphs: %w", err)
+	}
+
+	var response dtos.GetTimeseriesGraphsResponse
+	response.TimeseriesGraphs = make([]models.TimeseriesGraph, len(graphs))
+	for i, graph := range graphs {
+		response.TimeseriesGraphs[i] = *graph
+	}
+	return &response, nil
+}
+
+func (s *dashboardService) CreateTimeseriesGraph(ctx context.Context, customerID int64, req *dtos.CreateTimeseriesGraphRequest) (*dtos.CreateTimeseriesGraphResponse, error) {
+	graph := &models.TimeseriesGraph{
+		CustomerID:       customerID,
+		GraphName:        req.GraphName,
+		GroupByDimension: req.GroupByDimension,
+		Index:            req.Index,
+	}
+
+	if err := s.timeseriesGraphRepository.Create(ctx, graph); err != nil {
+		return nil, fmt.Errorf("failed to create timeseries graph: %w", err)
+	}
+
+	return &dtos.CreateTimeseriesGraphResponse{TimeseriesGraph: *graph}, nil
+}
+
+func (s *dashboardService) GetTopCostByDimensionGraphs(ctx context.Context, customerID int64) (*dtos.GetTopCostByDimensionGraphsResponse, error) {
+	graphs, err := s.topCostByDimensionGraphRepository.GetAll(ctx, customerID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get top cost by dimension graphs: %w", err)
+	}
+
+	var response dtos.GetTopCostByDimensionGraphsResponse
+	response.TopCostByDimensionGraphs = make([]models.TopCostByDimensionGraph, len(graphs))
+	for i, graph := range graphs {
+		response.TopCostByDimensionGraphs[i] = *graph
+	}
+	return &response, nil
+}
+
+func (s *dashboardService) CreateTopCostByDimensionGraph(ctx context.Context, customerID int64, req *dtos.CreateTopCostByDimensionGraphRequest) (*dtos.CreateTopCostByDimensionGraphResponse, error) {
+	graph := &models.TopCostByDimensionGraph{
+		CustomerID:       customerID,
+		GraphName:        req.GraphName,
+		GroupByDimension: req.GroupByDimension,
+		Index:            req.Index,
+	}
+
+	if err := s.topCostByDimensionGraphRepository.Create(ctx, graph); err != nil {
+		return nil, fmt.Errorf("failed to create top cost by dimension graph: %w", err)
+	}
+
+	return &dtos.CreateTopCostByDimensionGraphResponse{TopCostByDimensionGraph: *graph}, nil
 }

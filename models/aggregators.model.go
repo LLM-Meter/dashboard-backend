@@ -9,9 +9,10 @@ const (
 )
 
 type Aggregator struct {
-	ID         int64          `json:"id"`
-	Name       string         `json:"name"`
-	Type       AggregatorType `json:"type"`
-	CustomerID *int64         `json:"customer_id,omitempty"`
-	MetricType *string        `json:"metric_type,omitempty"`
+	ID          int64          `json:"id"`
+	Name        string         `json:"name"`
+	DisplayName *string        `json:"display_name,omitempty"`
+	Type        AggregatorType `json:"type"`
+	CustomerID  *int64         `json:"customer_id,omitempty"`
+	MetricType  *string        `json:"metric_type,omitempty"`
 }

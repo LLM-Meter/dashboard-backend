@@ -13,6 +13,7 @@ type AggregatorRepository interface {
 	Create(ctx context.Context, aggregator *models.Aggregator) error
 	CreateBulk(ctx context.Context, aggregators []*models.Aggregator) error
 	GetPossibleValues(ctx context.Context, customerID int64, dimension string) ([]string, error)
+	GetAll(ctx context.Context, customerID int64) ([]*models.Aggregator, error)
 }
 
 type aggregatorRepository struct {
@@ -92,4 +93,26 @@ func (r *aggregatorRepository) GetPossibleValues(ctx context.Context, customerID
 	}
 
 	return possibleValues, nil
+}
+
+func (r *aggregatorRepository) GetAll(ctx context.Context, customerID int64) ([]*models.Aggregator, error) {
+	query := `
+		SELECT * FROM llm_meter.aggregators WHERE customer_id = $1
+	`
+	rows, err := r.db.Query(ctx, query, customerID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get all aggregators: %w", err)
+	}
+	defer rows.Close()
+
+	var aggregators []*models.Aggregator
+	for rows.Next() {
+		var aggregator models.Aggregator
+		err := rows.Scan(&aggregator.ID, &aggregator.Name, &aggregator.DisplayName, &aggregator.Type, &aggregator.CustomerID, &aggregator.MetricType)
+		if err != nil {
+			return nil, fmt.Errorf("failed to scan aggregator: %w", err)
+		}
+		aggregators = append(aggregators, &aggregator)
+	}
+	return aggregators, nil
 }

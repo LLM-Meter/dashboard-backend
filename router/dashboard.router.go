@@ -26,6 +26,14 @@ func (dr *DashboardRouter) Routes() chi.Router {
 	r.Get("/total-cost-timeseries", dr.handler.GetTotalCostTimeseries)
 	r.Get("/ai-cost-timeseries-by-dimension", dr.handler.GetAICostTimeseriesByDimension)
 	r.Get("/total-ai-cost-by-dimension", dr.handler.GetTotalAICostByDimension)
+	r.Get("/models", dr.handler.GetLLMModels)
+	r.Get("/aggregators", dr.handler.GetAggregators)
+	r.Get("/overview-cards", dr.handler.GetOverviewCards)
+	r.Post("/overview-cards", dr.handler.CreateOverviewCard)
+	r.Get("/timeseries-graphs", dr.handler.GetTimeseriesGraphs)
+	r.Post("/timeseries-graphs", dr.handler.CreateTimeseriesGraph)
+	r.Get("/top-cost-by-dimension-graphs", dr.handler.GetTopCostByDimensionGraphs)
+	r.Post("/top-cost-by-dimension-graphs", dr.handler.CreateTopCostByDimensionGraph)
 
 	return r
 }

@@ -125,3 +125,156 @@ func (h *DashboardHandler) GetTotalAICostByDimension(w http.ResponseWriter, r *h
 	}
 	RespondWithSuccess(w, resp)
 }
+
+func (h *DashboardHandler) GetLLMModels(w http.ResponseWriter, r *http.Request) {
+	customerID, ok := middleware.GetCustomerID(r.Context())
+	if !ok {
+		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	resp, err := h.service.GetLLMModels(r.Context(), customerID)
+	if err != nil {
+		RespondWithInternalError(w)
+		return
+	}
+	RespondWithSuccess(w, resp)
+}
+
+func (h *DashboardHandler) GetAggregators(w http.ResponseWriter, r *http.Request) {
+	customerID, ok := middleware.GetCustomerID(r.Context())
+	if !ok {
+		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	resp, err := h.service.GetAggregators(r.Context(), customerID)
+	if err != nil {
+		RespondWithInternalError(w)
+		return
+	}
+	RespondWithSuccess(w, resp)
+}
+
+func (h *DashboardHandler) GetOverviewCards(w http.ResponseWriter, r *http.Request) {
+	customerID, ok := middleware.GetCustomerID(r.Context())
+	if !ok {
+		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	resp, err := h.service.GetOverviewCards(r.Context(), customerID)
+	if err != nil {
+		RespondWithInternalError(w)
+		return
+	}
+	RespondWithSuccess(w, resp)
+}
+
+func (h *DashboardHandler) CreateOverviewCard(w http.ResponseWriter, r *http.Request) {
+	customerID, ok := middleware.GetCustomerID(r.Context())
+	if !ok {
+		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	var req dtos.CreateOverviewCardRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		RespondWithError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+
+	if errs := ValidateStruct(&req); len(errs) > 0 {
+		RespondWithValidationErrors(w, errs)
+		return
+	}
+
+	resp, err := h.service.CreateOverviewCard(r.Context(), customerID, &req)
+	if err != nil {
+		RespondWithInternalError(w)
+		return
+	}
+	RespondWithCreated(w, resp)
+}
+
+func (h *DashboardHandler) GetTimeseriesGraphs(w http.ResponseWriter, r *http.Request) {
+	customerID, ok := middleware.GetCustomerID(r.Context())
+	if !ok {
+		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	resp, err := h.service.GetTimeseriesGraphs(r.Context(), customerID)
+	if err != nil {
+		RespondWithInternalError(w)
+		return
+	}
+	RespondWithSuccess(w, resp)
+}
+
+func (h *DashboardHandler) CreateTimeseriesGraph(w http.ResponseWriter, r *http.Request) {
+	customerID, ok := middleware.GetCustomerID(r.Context())
+	if !ok {
+		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	var req dtos.CreateTimeseriesGraphRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		RespondWithError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+
+	if errs := ValidateStruct(&req); len(errs) > 0 {
+		RespondWithValidationErrors(w, errs)
+		return
+	}
+
+	resp, err := h.service.CreateTimeseriesGraph(r.Context(), customerID, &req)
+	if err != nil {
+		RespondWithInternalError(w)
+		return
+	}
+	RespondWithCreated(w, resp)
+}
+
+func (h *DashboardHandler) GetTopCostByDimensionGraphs(w http.ResponseWriter, r *http.Request) {
+	customerID, ok := middleware.GetCustomerID(r.Context())
+	if !ok {
+		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	resp, err := h.service.GetTopCostByDimensionGraphs(r.Context(), customerID)
+	if err != nil {
+		RespondWithInternalError(w)
+		return
+	}
+	RespondWithSuccess(w, resp)
+}
+
+func (h *DashboardHandler) CreateTopCostByDimensionGraph(w http.ResponseWriter, r *http.Request) {
+	customerID, ok := middleware.GetCustomerID(r.Context())
+	if !ok {
+		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	var req dtos.CreateTopCostByDimensionGraphRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		RespondWithError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+
+	if errs := ValidateStruct(&req); len(errs) > 0 {
+		RespondWithValidationErrors(w, errs)
+		return
+	}
+
+	resp, err := h.service.CreateTopCostByDimensionGraph(r.Context(), customerID, &req)
+	if err != nil {
+		RespondWithInternalError(w)
+		return
+	}
+	RespondWithCreated(w, resp)
+}
