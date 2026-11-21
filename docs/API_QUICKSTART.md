@@ -28,26 +28,36 @@ curl -X POST http://localhost:8080/api/v1/customers/register \
 
 ### Response
 
+`201 Created`:
+
 ```json
 {
-  "customer": {
-    "id": 1,
-    "name": "Acme Corporation",
-    "email": "api@acme.com",
-    "phone": "+1-555-0100",
-    "city": "San Francisco",
-    "state": "CA",
-    "country": "USA",
-    "is_active": true,
-    "created_at": "2026-01-10T19:00:00Z",
-    "updated_at": "2026-01-10T19:00:00Z"
-  },
-  "api_key": "llm_rOI91MCOVhfvOC5-6eLj7d_ON62Y3TZnWM4Ffo4Jvjo=",
-  "message": "Customer registered successfully. Please save your API key securely."
+  "success": true,
+  "data": {
+    "customer": {
+      "id": 1,
+      "name": "Acme Corporation",
+      "email": "api@acme.com",
+      "phone": "+1-555-0100",
+      "city": "San Francisco",
+      "state": "CA",
+      "country": "USA",
+      "is_active": true,
+      "created_at": "2026-01-10T19:00:00Z",
+      "updated_at": "2026-01-10T19:00:00Z"
+    },
+    "api_key": "llm_rOI91MCOVhfvOC5-6eLj7d_ON62Y3TZnWM4Ffo4Jvjo=",
+    "message": "Customer registered successfully. Please save your API key securely."
+  }
 }
 ```
 
-**⚠️ Important:** Save your API key securely! It cannot be retrieved later (only regenerated).
+An email that is already registered returns `409` with
+`{"success": false, "error": "an account with this email already exists"}`.
+
+**⚠️ Important:** Save your API key securely! It cannot be retrieved later (only regenerated with
+`POST /api/v1/customers/regenerate-key`). `GET /api/v1/customers/me` returns your account in the same
+`{"success": true, "data": {...}}` envelope.
 
 ---
 
@@ -324,7 +334,8 @@ You can use any aggregator names and values that make sense for your use case. T
 
 ```json
 {
-  "error": "Unauthorized"
+  "success": false,
+  "error": "Invalid API key"
 }
 ```
 

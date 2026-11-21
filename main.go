@@ -68,7 +68,7 @@ func main() {
 		cfg.JobCreator.MaxBatches,
 		aggregationWatermarkRepo,
 	)
-	customerService := service.NewCustomerService(customerRepo, aggregationWatermarkRepo)
+	customerService := service.NewCustomerService(customerRepo)
 	pricingService := service.NewPricingService(llmModelRepo)
 	usageEventService := service.NewUsageEventService(usageEventRepo, aggregatorRepo, pricingService)
 	dashboardService := service.NewDashboardService(dbPool.Pool, aggregatorRepo, llmModelRepo, overviewCardRepo, timeseriesGraphRepo, topCostByDimensionGraphRepo, usageEventRepo)

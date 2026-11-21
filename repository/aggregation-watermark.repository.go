@@ -4,12 +4,13 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/LLM-Meter/dashboard-backend/models"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// DailyCostAggregationName is the aggregation_watermark.aggregation_name of the daily cost rollup.
+const DailyCostAggregationName = "daily_cost_aggregations"
+
 type AggregationWatermarkRepository interface {
-	Create(ctx context.Context, watermark *models.AggregationWatermark) error
 	GetCustomerIDs(ctx context.Context, aggregationName string) ([]int64, error)
 }
 
@@ -19,19 +20,6 @@ type aggregationWatermarkRepository struct {
 
 func NewAggregationWatermarkRepository(db *pgxpool.Pool) AggregationWatermarkRepository {
 	return &aggregationWatermarkRepository{db: db}
-}
-
-func (r *aggregationWatermarkRepository) Create(ctx context.Context, watermark *models.AggregationWatermark) error {
-	query := `
-		INSERT INTO llm_meter.aggregation_watermark (aggregation_name, customer_id, last_processed_ingested_at)
-		VALUES ($1, $2, $3)
-		RETURNING id 
-	`
-	err := r.db.QueryRow(ctx, query, watermark.AggregationName, watermark.CustomerID, watermark.LastProcessedIngestedAt).Scan(&watermark.ID)
-	if err != nil {
-		return fmt.Errorf("failed to create aggregation watermark: %w", err)
-	}
-	return nil
 }
 
 func (r *aggregationWatermarkRepository) GetCustomerIDs(ctx context.Context, aggregationName string) ([]int64, error) {
