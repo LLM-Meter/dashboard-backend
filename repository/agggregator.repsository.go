@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/LLM-Meter/dashboard-backend/models"
@@ -33,7 +34,7 @@ func (r *aggregatorRepository) Create(ctx context.Context, aggregator *models.Ag
 	`
 	err := r.db.QueryRow(ctx, query, aggregator.Name, aggregator.Type, aggregator.CustomerID, aggregator.MetricType).Scan(&aggregator.ID)
 	if err != nil {
-		if err.Error() == "no rows in result set" {
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		return fmt.Errorf("failed to create aggregator: %w", err)
@@ -65,7 +66,7 @@ func (r *aggregatorRepository) CreateBulk(ctx context.Context, aggregators []*mo
 		var id int64
 		err := results.QueryRow().Scan(&id)
 		if err != nil {
-			if err.Error() == "no rows in result set" {
+			if errors.Is(err, pgx.ErrNoRows) {
 				continue
 			}
 			return fmt.Errorf("failed to create aggregator in bulk: %w", err)

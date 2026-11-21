@@ -69,7 +69,8 @@ func main() {
 		aggregationWatermarkRepo,
 	)
 	customerService := service.NewCustomerService(customerRepo, aggregationWatermarkRepo)
-	usageEventService := service.NewUsageEventService(usageEventRepo, aggregatorRepo, llmModelRepo)
+	pricingService := service.NewPricingService(llmModelRepo)
+	usageEventService := service.NewUsageEventService(usageEventRepo, aggregatorRepo, pricingService)
 	dashboardService := service.NewDashboardService(dbPool.Pool, aggregatorRepo, llmModelRepo, overviewCardRepo, timeseriesGraphRepo, topCostByDimensionGraphRepo)
 
 	authMiddleware := appmiddleware.NewAuthMiddleware(customerRepo)

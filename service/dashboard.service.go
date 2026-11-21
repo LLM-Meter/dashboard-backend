@@ -574,7 +574,7 @@ func (s *dashboardService) GetTotalAICostByDimension(ctx context.Context, custom
 }
 
 func (s *dashboardService) GetLLMModels(ctx context.Context, customerID int64) (*dtos.GetLLMModelsResponse, error) {
-	llmModels, err := s.llmModelRepository.GetAll(ctx, customerID)
+	llmModels, err := s.llmModelRepository.ListCurrent(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get llm models: %w", err)
 	}
