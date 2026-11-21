@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"sort"
 	"sync"
 	"time"
 
@@ -166,9 +168,9 @@ func (s *dashboardService) getCostSummaryDimensionCard(ctx context.Context, star
 
 		select 
 			dimension,
-			cost,
-			dimension_cost_delta
-		from dimension_cost_breakdown_and_delta order by cost desc limit 5;
+			cost::float8,
+			dimension_cost_delta::float8
+		from dimension_cost_breakdown_and_delta order by cost desc, dimension limit 5;
 		
 	`
 
@@ -199,317 +201,297 @@ func (s *dashboardService) getCostSummaryDimensionCard(ctx context.Context, star
 	card.Dimension = dimension
 	card.CardType = "dimension"
 	for index, row := range rows {
-		delta := 0.0
-		if row.DimensionCostDelta != nil {
-			delta = *row.DimensionCostDelta
-		}
 		card.DimensionValueCosts[index] = dtos.CostOverviewDimensionRow{
 			DimensionValue:      row.Dimension,
 			Cost:                row.Cost,
-			DeltaFromLastPeriod: delta,
+			DeltaFromLastPeriod: row.DimensionCostDelta,
 		}
 	}
 	return card, nil
 }
 
 func (s *dashboardService) getCostSummaryProviderCard(ctx context.Context, startDate, endDate string, customerID int64, provider string) (dtos.CostOverviewProviderCardResponse, error) {
-
-	query :=
-		`
-		with vars as (
-			select 
-				$1::DATE as start_date,
-				$2::DATE as end_date,
-				$3::bigint as customer_id,
-				$4::text as provider
+	query := `
+		WITH vars AS (
+			SELECT $1::date AS start_date, $2::date AS end_date, $3::bigint AS customer_id, $4::text AS provider
 		),
-
-		cost_aggregations_current_period as (
-			select * from llm_meter.daily_cost_aggregations, vars
-			where daily_cost_aggregations.customer_id = vars.customer_id
-			and (aggregator_name = 'provider' or aggregator_name = 'model')
-			and date between vars.start_date and vars.end_date 
+		cur AS (
+			SELECT ca.aggregator_name, ca.aggregator_value, ca.cost
+			FROM llm_meter.daily_cost_aggregations ca, vars
+			WHERE ca.customer_id = vars.customer_id
+			  AND ca.aggregator_name IN ('provider', 'model')
+			  AND ca.date BETWEEN vars.start_date AND vars.end_date
 		),
-
-		cost_aggregations_previous_period as (
-			select * from llm_meter.daily_cost_aggregations, vars
-			where daily_cost_aggregations.customer_id = vars.customer_id
-			and (aggregator_name = 'provider' or aggregator_name = 'model')
-			and date between 
-			(vars.start_date - (end_date - start_date) - interval '1 day') and 
-			(start_date - interval '1 day')
+		prev AS (
+			SELECT ca.aggregator_name, ca.aggregator_value, ca.cost
+			FROM llm_meter.daily_cost_aggregations ca, vars
+			WHERE ca.customer_id = vars.customer_id
+			  AND ca.aggregator_name IN ('provider', 'model')
+			  AND ca.date BETWEEN vars.start_date - (vars.end_date - vars.start_date) - 1
+			                  AND vars.start_date - 1
 		),
-
-		total_provider_cost_current as (
-			select SUM(cost) as total from cost_aggregations_current_period, vars
-			where aggregator_name = 'provider'
-			and aggregator_value = vars.provider
+		provider_models AS (
+			SELECT DISTINCT lm.model FROM llm_meter.llm_model lm, vars WHERE lm.provider = vars.provider
 		),
-
-		total_provider_cost_previous as (
-			select SUM(cost) as total from cost_aggregations_previous_period, vars
-			where aggregator_name = 'provider'
-			and aggregator_value = vars.provider
+		total_cur AS (
+			SELECT COALESCE(SUM(cost), 0) AS total FROM cur, vars
+			WHERE aggregator_name = 'provider' AND aggregator_value = vars.provider
 		),
-
-
-		total_provider_cost_delta as (
-			select 
-				case
-					when prev.total is null or prev.total = 0 then null
-					else (cur.total - prev.total) / prev.total
-				end as delta
-			from total_provider_cost_current cur, total_provider_cost_previous prev
+		total_prev AS (
+			SELECT SUM(cost) AS total FROM prev, vars
+			WHERE aggregator_name = 'provider' AND aggregator_value = vars.provider
 		),
-
-
-		model_cost_breakdown_current as (
-			select ca.aggregator_value as model, SUM(ca.cost) as cost
-			from cost_aggregations_current_period ca, vars
-			where ca.aggregator_name = 'model'
-			  and ca.aggregator_value in (
-			      select distinct lm.model from llm_meter.llm_model lm where lm.provider = vars.provider
-			  )
-			group by ca.aggregator_value
+		model_cur AS (
+			SELECT aggregator_value AS model, SUM(cost) AS cost FROM cur
+			WHERE aggregator_name = 'model' AND aggregator_value IN (SELECT model FROM provider_models)
+			GROUP BY aggregator_value
 		),
-
-
-		model_cost_breakdown_previous as (
-			select ca.aggregator_value as model, SUM(ca.cost) as cost
-			from cost_aggregations_previous_period ca, vars
-			where ca.aggregator_name = 'model'
-			  and ca.aggregator_value in (
-			      select distinct lm.model from llm_meter.llm_model lm where lm.provider = vars.provider
-			  )
-			group by ca.aggregator_value
+		model_prev AS (
+			SELECT aggregator_value AS model, SUM(cost) AS cost FROM prev
+			WHERE aggregator_name = 'model' AND aggregator_value IN (SELECT model FROM provider_models)
+			GROUP BY aggregator_value
 		),
-
-
-		model_cost_breakdown_and_delta as (
-			select 
-				case
-					when prev.cost is null or prev.cost = 0 then null
-					else (cur.cost - prev.cost) / prev.cost
-				end as model_cost_delta,
-				cur.model as model,
-				cur.cost as cost
-			from model_cost_breakdown_current cur left join 
-			model_cost_breakdown_previous prev on cur.model = prev.model
+		model_delta AS (
+			SELECT c.model, c.cost,
+			       CASE WHEN p.cost IS NULL OR p.cost = 0 THEN NULL ELSE (c.cost - p.cost) / p.cost END AS delta
+			FROM model_cur c LEFT JOIN model_prev p ON p.model = c.model
 		)
-
-		select 
-			total_provider_cost_current.total as total_provider_cost,
-			total_provider_cost_delta.delta as total_provider_cost_delta,
-			model_cost_breakdown_and_delta.*
-
-		from model_cost_breakdown_and_delta, total_provider_cost_current, total_provider_cost_delta;
+		SELECT t.total::float8,
+		       (CASE WHEN tp.total IS NULL OR tp.total = 0 THEN NULL ELSE (t.total - tp.total) / tp.total END)::float8,
+		       m.model,
+		       m.cost::float8,
+		       m.delta::float8
+		FROM total_cur t
+		CROSS JOIN total_prev tp
+		LEFT JOIN model_delta m ON TRUE
+		ORDER BY m.cost DESC NULLS LAST, m.model
 	`
-
-	type SQLRow struct {
-		TotalProviderCost      float64  `json:"total_provider_cost"`
-		TotalProviderCostDelta *float64 `json:"total_provider_cost_delta"` // NULL when no previous period
-		ModelCostDelta         *float64 `json:"model_cost_delta"`          // NULL when no previous period
-		Model                  string   `json:"model"`
-		Cost                   float64  `json:"cost"`
-	}
 
 	rowsResult, err := s.db.Query(ctx, query, startDate, endDate, customerID, provider)
 	if err != nil {
 		return dtos.CostOverviewProviderCardResponse{}, fmt.Errorf("failed to query cost summary provider card: %w", err)
 	}
 	defer rowsResult.Close()
-	var rows []SQLRow
+
+	card := dtos.CostOverviewProviderCardResponse{
+		CardType:       "provider",
+		ProviderID:     provider,
+		ModelBreakdown: []dtos.CostOverviewModelCost{},
+	}
+	first := true
 	for rowsResult.Next() {
-		var row SQLRow
-		if err := rowsResult.Scan(&row.TotalProviderCost, &row.TotalProviderCostDelta, &row.ModelCostDelta, &row.Model, &row.Cost); err != nil {
+		var (
+			total      float64
+			totalDelta *float64
+			model      *string
+			cost       *float64
+			delta      *float64
+		)
+		if err := rowsResult.Scan(&total, &totalDelta, &model, &cost, &delta); err != nil {
 			return dtos.CostOverviewProviderCardResponse{}, fmt.Errorf("failed to scan provider row: %w", err)
 		}
-		rows = append(rows, row)
+		if first {
+			card.TotalCost = total
+			card.DeltaFromLastPeriod = totalDelta
+			first = false
+		}
+		if model == nil {
+			continue
+		}
+		modelCost := 0.0
+		if cost != nil {
+			modelCost = *cost
+		}
+		card.ModelBreakdown = append(card.ModelBreakdown, dtos.CostOverviewModelCost{
+			ModelName:           *model,
+			TotalCost:           modelCost,
+			DeltaFromLastPeriod: delta,
+		})
 	}
 	if err := rowsResult.Err(); err != nil {
 		return dtos.CostOverviewProviderCardResponse{}, fmt.Errorf("error iterating provider rows: %w", err)
 	}
 
-	var card dtos.CostOverviewProviderCardResponse
-	card.ProviderID = provider
-	card.CardType = "provider"
-	card.ModelBreakdown = make([]dtos.CostOverviewModelCost, 0, len(rows))
-	for _, row := range rows {
-		if card.TotalCost == 0 {
-			card.TotalCost = row.TotalProviderCost
-			totalDelta := 0.0
-			if row.TotalProviderCostDelta != nil {
-				totalDelta = *row.TotalProviderCostDelta
-			}
-			card.DeltaFromLastPeriod = totalDelta
-		}
-		modelDelta := 0.0
-		if row.ModelCostDelta != nil {
-			modelDelta = *row.ModelCostDelta
-		}
-		card.ModelBreakdown = append(card.ModelBreakdown, dtos.CostOverviewModelCost{
-			ModelName:           row.Model,
-			TotalCost:           row.Cost,
-			DeltaFromLastPeriod: modelDelta,
-		})
-	}
+	card.ModelBreakdown = appendOtherModelCost(card.TotalCost, card.ModelBreakdown)
 	return card, nil
 }
+
+// minOtherModelCost is the smallest unexplained remainder reported as an "other" model row;
+// anything below it is treated as rounding noise.
+const minOtherModelCost = 0.005
+
+// appendOtherModelCost appends an "other" row for provider spend not attributed to a known
+// model of that provider (unpriced models, or model names missing from llm_model).
+func appendOtherModelCost(total float64, breakdown []dtos.CostOverviewModelCost) []dtos.CostOverviewModelCost {
+	other := total
+	for _, m := range breakdown {
+		other -= m.TotalCost
+	}
+	other = math.Round(other*1e6) / 1e6
+	if other < minOtherModelCost {
+		return breakdown
+	}
+	return append(breakdown, dtos.CostOverviewModelCost{
+		ModelName:           "other",
+		TotalCost:           other,
+		DeltaFromLastPeriod: nil,
+	})
+}
+
+// totalCostAggregatorName is the aggregator summed for total spend: every event carries
+// exactly one provider tag, so this row set sums to true total spend.
+const totalCostAggregatorName = "provider"
 
 func (s *dashboardService) GetTotalCostTimeseries(
 	ctx context.Context, customerID int64,
 	req *dtos.TotalCostTimeseriesRequest,
 ) (*dtos.TotalCostTimeseriesResponse, error) {
-	query :=
-		`
-		SELECT
-    		COALESCE(SUM(ca.cost), 0) AS total_cost,
-    		d.day_series::date AS date
-		FROM
-    	generate_series(
-    	    $1::date,
-    	    $2::date,
-    	    '1 day'::interval
-    	) AS d(day_series)
-		LEFT JOIN
-    		llm_meter.daily_cost_aggregations ca
-    		ON ca.date::date = d.day_series::date and customer_id = $3::bigint
-		GROUP BY
-    	d.day_series::date
-		ORDER BY
-    	d.day_series::date;
+	query := `
+		SELECT d.day::date AS date,
+		       COALESCE(SUM(ca.cost), 0)::float8 AS total_cost
+		FROM generate_series($1::date, $2::date, interval '1 day') AS d(day)
+		LEFT JOIN llm_meter.daily_cost_aggregations ca
+		       ON ca.date = d.day::date
+		      AND ca.customer_id = $3::bigint
+		      AND ca.aggregator_name = $4::text
+		GROUP BY d.day
+		ORDER BY d.day
 	`
 
-	type SQLRow struct {
-		Date      time.Time `json:"date"`
-		TotalCost float64   `json:"total_cost"`
-	}
-
-	rowsResult, err := s.db.Query(ctx, query, req.StartDate, req.EndDate, customerID)
+	rowsResult, err := s.db.Query(ctx, query, req.StartDate, req.EndDate, customerID, totalCostAggregatorName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query total cost timeseries: %w", err)
 	}
+	defer rowsResult.Close()
 
-	var rows []SQLRow
+	response := dtos.TotalCostTimeseriesResponse{CostTimeseries: []dtos.CostTimeseriesPoint{}}
 	for rowsResult.Next() {
-		var row SQLRow
-		if err := rowsResult.Scan(&row.TotalCost, &row.Date); err != nil {
+		var (
+			date      time.Time
+			totalCost float64
+		)
+		if err := rowsResult.Scan(&date, &totalCost); err != nil {
 			return nil, fmt.Errorf("failed to scan total cost timeseries row: %w", err)
 		}
-		rows = append(rows, row)
+		response.CostTimeseries = append(response.CostTimeseries, dtos.CostTimeseriesPoint{
+			Date: date.Format(time.DateOnly),
+			Cost: totalCost,
+		})
 	}
 	if err := rowsResult.Err(); err != nil {
 		return nil, fmt.Errorf("error iterating total cost timeseries rows: %w", err)
 	}
-
-	var response dtos.TotalCostTimeseriesResponse
-	response.CostTimeseries = make([]dtos.CostTimeseriesPoint, len(rows))
-	for index, row := range rows {
-		response.CostTimeseries[index] = dtos.CostTimeseriesPoint{
-			Date: row.Date.Format("2006-01-02"),
-			Cost: row.TotalCost,
-		}
-	}
 	return &response, nil
+}
+
+// dimRow is one (day, dimension value) cost row; Value is nil for days without any data.
+type dimRow struct {
+	Date  string
+	Value *string
+	Cost  float64
 }
 
 func (s *dashboardService) GetAICostTimeseriesByDimension(
 	ctx context.Context, customerID int64,
 	req *dtos.AICostTimeseriesByDimensionRequest,
 ) (*dtos.AICostTimeseriesByDimensionResponse, error) {
-
 	possibleValues, err := s.aggregatorRepository.GetPossibleValues(ctx, customerID, req.Dimension)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get possible values for dimension %s: %w", req.Dimension, err)
 	}
-	possibleValuesMap := make(map[string]bool)
-	for _, value := range possibleValues {
-		if _, ok := possibleValuesMap[value]; !ok {
-			possibleValuesMap[value] = true
-		}
-	}
 
-	query :=
-		`
-		select
-			ca.aggregator_value as dimension_value,
-		    COALESCE(SUM(ca.cost), 0) AS total_cost,
-		    d.day_series::date AS date
-		FROM
-		    generate_series(
-		        $1::date,
-		        $2::date,
-		        '1 day'::interval
-		    ) AS d(day_series)
-		LEFT JOIN
-		    llm_meter.daily_cost_aggregations ca
-		    ON ca.date::date = d.day_series::date and customer_id = $3::bigint and ca.aggregator_name = $4::text
-		GROUP BY
-		    d.day_series::date, ca.aggregator_value
-		ORDER BY
-		    d.day_series::date;
+	query := `
+		SELECT d.day::date AS date,
+		       ca.aggregator_value AS dimension_value,
+		       COALESCE(SUM(ca.cost), 0)::float8 AS cost
+		FROM generate_series($1::date, $2::date, interval '1 day') AS d(day)
+		LEFT JOIN llm_meter.daily_cost_aggregations ca
+		       ON ca.date = d.day::date
+		      AND ca.customer_id = $3::bigint
+		      AND ca.aggregator_name = $4::text
+		GROUP BY d.day, ca.aggregator_value
+		ORDER BY d.day, ca.aggregator_value
 	`
-
-	type SQLRow struct {
-		DimensionValue *string   `json:"dimension_value"`
-		TotalCost      float64   `json:"total_cost"`
-		Date           time.Time `json:"date"`
-	}
 
 	rowsResult, err := s.db.Query(ctx, query, req.StartDate, req.EndDate, customerID, req.Dimension)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query ai cost timeseries by dimension: %w", err)
 	}
 	defer rowsResult.Close()
-	var rows []SQLRow
+
+	var rows []dimRow
 	for rowsResult.Next() {
-		var row SQLRow
-		if err := rowsResult.Scan(&row.DimensionValue, &row.TotalCost, &row.Date); err != nil {
+		var (
+			date time.Time
+			row  dimRow
+		)
+		if err := rowsResult.Scan(&date, &row.Value, &row.Cost); err != nil {
 			return nil, fmt.Errorf("failed to scan ai cost timeseries by dimension row: %w", err)
 		}
+		row.Date = date.Format(time.DateOnly)
 		rows = append(rows, row)
-		if row.DimensionValue != nil {
-			if _, ok := possibleValuesMap[*row.DimensionValue]; !ok {
-				possibleValues = append(possibleValues, *row.DimensionValue)
-				possibleValuesMap[*row.DimensionValue] = true
-			}
-		}
 	}
 	if err := rowsResult.Err(); err != nil {
 		return nil, fmt.Errorf("error iterating ai cost timeseries by dimension rows: %w", err)
 	}
 
-	// group rows by date
-	groupedRows := make(map[string][]SQLRow)
-	for _, row := range rows {
-		groupedRows[row.Date.Format("2006-01-02")] = append(groupedRows[row.Date.Format("2006-01-02")], row)
-	}
-
-	var response dtos.AICostTimeseriesByDimensionResponse
-	response.CostTimeseries = make([]dtos.CostTimeseriesByDimensionDay, 0, len(groupedRows))
-
-	for date, rows := range groupedRows {
-		var day dtos.CostTimeseriesByDimensionDay
-		day.Date = date
-		day.DimensionValues = make([]dtos.DimensionValueCost, len(possibleValues))
-		for i, value := range possibleValues {
-
-			var cost float64
-			for _, row := range rows {
-				if row.DimensionValue != nil && *row.DimensionValue == value {
-					cost = row.TotalCost
-				}
-			}
-
-			day.DimensionValues[i] = dtos.DimensionValueCost{
-				DimensionValue: value,
-				Cost:           cost,
-			}
-		}
-		response.CostTimeseries = append(response.CostTimeseries, day)
-	}
-
+	response := buildDimensionTimeseries(rows, possibleValues)
 	return &response, nil
+}
+
+// buildDimensionTimeseries expects rows ordered by date. Every day lists every value in the
+// same order: values with data by total cost desc (ties by name), then possibleValues not seen.
+func buildDimensionTimeseries(rows []dimRow, possibleValues []string) dtos.AICostTimeseriesByDimensionResponse {
+	var days []string
+	costByDayValue := make(map[string]map[string]float64)
+	totalByValue := make(map[string]float64)
+	for _, row := range rows {
+		if len(days) == 0 || days[len(days)-1] != row.Date {
+			days = append(days, row.Date)
+			costByDayValue[row.Date] = make(map[string]float64)
+		}
+		if row.Value == nil {
+			continue
+		}
+		costByDayValue[row.Date][*row.Value] += row.Cost
+		totalByValue[*row.Value] += row.Cost
+	}
+
+	values := make([]string, 0, len(totalByValue)+len(possibleValues))
+	for value := range totalByValue {
+		values = append(values, value)
+	}
+	sort.Slice(values, func(i, j int) bool {
+		if totalByValue[values[i]] != totalByValue[values[j]] {
+			return totalByValue[values[i]] > totalByValue[values[j]]
+		}
+		return values[i] < values[j]
+	})
+	seen := make(map[string]bool, len(values))
+	for _, value := range values {
+		seen[value] = true
+	}
+	for _, value := range possibleValues {
+		if !seen[value] {
+			seen[value] = true
+			values = append(values, value)
+		}
+	}
+
+	response := dtos.AICostTimeseriesByDimensionResponse{
+		CostTimeseries: make([]dtos.CostTimeseriesByDimensionDay, 0, len(days)),
+	}
+	for _, day := range days {
+		dayValues := make([]dtos.DimensionValueCost, len(values))
+		for i, value := range values {
+			dayValues[i] = dtos.DimensionValueCost{DimensionValue: value, Cost: costByDayValue[day][value]}
+		}
+		response.CostTimeseries = append(response.CostTimeseries, dtos.CostTimeseriesByDimensionDay{
+			Date:            day,
+			DimensionValues: dayValues,
+		})
+	}
+	return response
 }
 
 func (s *dashboardService) GetTotalAICostByDimension(ctx context.Context, customerID int64, req *dtos.TotalAICostByDimensionRequest) (*dtos.TotalAICostByDimensionResponse, error) {
@@ -517,65 +499,42 @@ func (s *dashboardService) GetTotalAICostByDimension(ctx context.Context, custom
 	if err != nil {
 		return nil, fmt.Errorf("failed to get possible values for dimension %s: %w", req.Dimension, err)
 	}
-	possibleValuesMap := make(map[string]bool)
-	for _, value := range possibleValues {
-		if _, ok := possibleValuesMap[value]; !ok {
-			possibleValuesMap[value] = true
-		}
-	}
 
-	query :=
-		`
-		select
-			ca.aggregator_value as dimension_value,
-			COALESCE(SUM(ca.cost), 0) AS total_cost
-		from llm_meter.daily_cost_aggregations ca
-		where 
-			ca.customer_id = $1::bigint 
-			and ca.aggregator_name = $2::text 
-			and ca.date between $3::date and $4::date
-		group by ca.aggregator_value;
+	query := `
+		SELECT ca.aggregator_value AS dimension_value,
+		       COALESCE(SUM(ca.cost), 0)::float8 AS total_cost
+		FROM llm_meter.daily_cost_aggregations ca
+		WHERE ca.customer_id = $1::bigint
+		  AND ca.aggregator_name = $2::text
+		  AND ca.date BETWEEN $3::date AND $4::date
+		GROUP BY ca.aggregator_value
+		ORDER BY total_cost DESC, ca.aggregator_value
 	`
-
-	type SQLRow struct {
-		DimensionValue string  `json:"dimension_value"`
-		TotalCost      float64 `json:"total_cost"`
-	}
 
 	rowsResult, err := s.db.Query(ctx, query, customerID, req.Dimension, req.StartDate, req.EndDate)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query total ai cost by dimension: %w", err)
 	}
 	defer rowsResult.Close()
-	var rows []SQLRow
+
+	response := dtos.TotalAICostByDimensionResponse{TotalCost: []dtos.TotalCostByDimensionRow{}}
+	seen := make(map[string]bool)
 	for rowsResult.Next() {
-		var row SQLRow
+		var row dtos.TotalCostByDimensionRow
 		if err := rowsResult.Scan(&row.DimensionValue, &row.TotalCost); err != nil {
 			return nil, fmt.Errorf("failed to scan total ai cost by dimension row: %w", err)
 		}
-		rows = append(rows, row)
-		if _, ok := possibleValuesMap[row.DimensionValue]; !ok {
-			possibleValues = append(possibleValues, row.DimensionValue)
-			possibleValuesMap[row.DimensionValue] = true
-		}
+		seen[row.DimensionValue] = true
+		response.TotalCost = append(response.TotalCost, row)
 	}
 	if err := rowsResult.Err(); err != nil {
 		return nil, fmt.Errorf("error iterating total ai cost by dimension rows: %w", err)
 	}
 
-	var response dtos.TotalAICostByDimensionResponse
-	response.TotalCost = make([]dtos.TotalCostByDimensionRow, len(possibleValues))
-	for i, value := range possibleValues {
-		var totalCost float64
-		for _, row := range rows {
-			if row.DimensionValue == value {
-				totalCost = row.TotalCost
-				break
-			}
-		}
-		response.TotalCost[i] = dtos.TotalCostByDimensionRow{
-			DimensionValue: value,
-			TotalCost:      totalCost,
+	for _, value := range possibleValues {
+		if !seen[value] {
+			seen[value] = true
+			response.TotalCost = append(response.TotalCost, dtos.TotalCostByDimensionRow{DimensionValue: value})
 		}
 	}
 	return &response, nil
