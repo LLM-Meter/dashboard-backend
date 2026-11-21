@@ -1,9 +1,10 @@
 package dtos
 
-// CostOverviewRequest is the GET request body for /cost_overview (filters in body).
+// CostOverviewRequest is the JSON body for POST /dashboard/cost-overview.
+// start_date/end_date are validated by the handler (YYYY-MM-DD, UTC days, at most 366 days apart).
 type CostOverviewRequest struct {
-	StartDate string             `json:"start_date" validate:"required,datetime=2006-01-02"`
-	EndDate   string             `json:"end_date" validate:"required,datetime=2006-01-02"`
+	StartDate string             `json:"start_date"`
+	EndDate   string             `json:"end_date"`
 	Cards     []CostOverviewCard `json:"cards" validate:"dive"`
 }
 

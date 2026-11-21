@@ -2,9 +2,9 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/LLM-Meter/dashboard-backend/dtos"
 	"github.com/LLM-Meter/dashboard-backend/middleware"
@@ -33,7 +33,17 @@ func (h *DashboardHandler) GetCostOverview(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	if errs := ValidateStruct(&req); len(errs) > 0 {
+	errs := validateDateRange(req.StartDate, req.EndDate)
+	errs = append(errs, ValidateStruct(&req)...)
+	for i, card := range req.Cards {
+		switch {
+		case card.CardType == "provider" && card.ProviderName == "":
+			errs = append(errs, ValidationError{Field: fmt.Sprintf("cards[%d].provider_name", i), Message: "provider_name is required for provider cards"})
+		case card.CardType == "dimension" && card.DimensionName == "":
+			errs = append(errs, ValidationError{Field: fmt.Sprintf("cards[%d].dimension_name", i), Message: "dimension_name is required for dimension cards"})
+		}
+	}
+	if len(errs) > 0 {
 		RespondWithValidationErrors(w, errs)
 		return
 	}
@@ -58,16 +68,12 @@ func (h *DashboardHandler) GetTotalCostTimeseries(w http.ResponseWriter, r *http
 		return
 	}
 
-	var req dtos.TotalCostTimeseriesRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		RespondWithError(w, http.StatusBadRequest, "Invalid request body")
-		return
-	}
-
-	if errs := ValidateStruct(&req); len(errs) > 0 {
+	start, end, errs := parseDateRange(r)
+	if len(errs) > 0 {
 		RespondWithValidationErrors(w, errs)
 		return
 	}
+	req := dtos.TotalCostTimeseriesRequest{StartDate: start, EndDate: end}
 
 	resp, err := h.service.GetTotalCostTimeseries(r.Context(), customerID, &req)
 	if err != nil {
@@ -84,16 +90,14 @@ func (h *DashboardHandler) GetAICostTimeseriesByDimension(w http.ResponseWriter,
 		return
 	}
 
-	var req dtos.AICostTimeseriesByDimensionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		RespondWithError(w, http.StatusBadRequest, "Invalid request body")
-		return
-	}
-
-	if errs := ValidateStruct(&req); len(errs) > 0 {
+	start, end, errs := parseDateRange(r)
+	dimension, dimErrs := parseDimension(r)
+	errs = append(errs, dimErrs...)
+	if len(errs) > 0 {
 		RespondWithValidationErrors(w, errs)
 		return
 	}
+	req := dtos.AICostTimeseriesByDimensionRequest{StartDate: start, EndDate: end, Dimension: dimension}
 
 	resp, err := h.service.GetAICostTimeseriesByDimension(r.Context(), customerID, &req)
 	if err != nil {
@@ -110,16 +114,14 @@ func (h *DashboardHandler) GetTotalAICostByDimension(w http.ResponseWriter, r *h
 		return
 	}
 
-	var req dtos.TotalAICostByDimensionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		RespondWithError(w, http.StatusBadRequest, "Invalid request body")
-		return
-	}
-
-	if errs := ValidateStruct(&req); len(errs) > 0 {
+	start, end, errs := parseDateRange(r)
+	dimension, dimErrs := parseDimension(r)
+	errs = append(errs, dimErrs...)
+	if len(errs) > 0 {
 		RespondWithValidationErrors(w, errs)
 		return
 	}
+	req := dtos.TotalAICostByDimensionRequest{StartDate: start, EndDate: end, Dimension: dimension}
 
 	resp, err := h.service.GetTotalAICostByDimension(r.Context(), customerID, &req)
 	if err != nil {
@@ -342,8 +344,6 @@ func (h *DashboardHandler) DeleteTopCostByDimensionGraph(w http.ResponseWriter, 
 	RespondWithSuccess(w, nil)
 }
 
-const maxUnpricedRangeDays = 366
-
 func (h *DashboardHandler) GetUnpricedModels(w http.ResponseWriter, r *http.Request) {
 	customerID, ok := middleware.GetCustomerID(r.Context())
 	if !ok {
@@ -351,25 +351,7 @@ func (h *DashboardHandler) GetUnpricedModels(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	startDate := r.URL.Query().Get("start_date")
-	endDate := r.URL.Query().Get("end_date")
-	var errs []ValidationError
-	start, err := time.Parse(time.DateOnly, startDate)
-	if err != nil {
-		errs = append(errs, ValidationError{Field: "start_date", Message: "start_date is required and must be YYYY-MM-DD"})
-	}
-	end, err := time.Parse(time.DateOnly, endDate)
-	if err != nil {
-		errs = append(errs, ValidationError{Field: "end_date", Message: "end_date is required and must be YYYY-MM-DD"})
-	}
-	if len(errs) == 0 {
-		switch days := int(end.Sub(start).Hours()/24) + 1; {
-		case end.Before(start):
-			errs = append(errs, ValidationError{Field: "end_date", Message: "end_date must be on or after start_date"})
-		case days > maxUnpricedRangeDays:
-			errs = append(errs, ValidationError{Field: "end_date", Message: "date range must be at most 366 days"})
-		}
-	}
+	startDate, endDate, errs := parseDateRange(r)
 	if len(errs) > 0 {
 		RespondWithValidationErrors(w, errs)
 		return
