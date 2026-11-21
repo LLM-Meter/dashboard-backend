@@ -21,6 +21,12 @@ type CustomerRepository interface {
 	Update(ctx context.Context, customer *models.Customer) error
 }
 
+// customerColumns matches the Scan order used below; optional contact fields are nullable in the schema.
+const customerColumns = `id, name, email,
+		       COALESCE(phone, ''), COALESCE(address, ''), COALESCE(city, ''), COALESCE(state, ''),
+		       COALESCE(zip, ''), COALESCE(country, ''),
+		       api_key_hash, is_active, last_used_at, created_at, updated_at`
+
 type customerRepository struct {
 	db *pgxpool.Pool
 }
@@ -71,8 +77,7 @@ func (r *customerRepository) CreateWithWatermark(ctx context.Context, customer *
 
 func (r *customerRepository) FindByID(ctx context.Context, id int64) (*models.Customer, error) {
 	query := `
-		SELECT id, name, email, phone, address, city, state, zip, country,
-		       api_key_hash, is_active, last_used_at, created_at, updated_at
+		SELECT ` + customerColumns + `
 		FROM llm_meter.customers
 		WHERE id = $1
 	`
@@ -96,8 +101,7 @@ func (r *customerRepository) FindByID(ctx context.Context, id int64) (*models.Cu
 
 func (r *customerRepository) FindByEmail(ctx context.Context, email string) (*models.Customer, error) {
 	query := `
-		SELECT id, name, email, phone, address, city, state, zip, country,
-		       api_key_hash, is_active, last_used_at, created_at, updated_at
+		SELECT ` + customerColumns + `
 		FROM llm_meter.customers
 		WHERE email = $1
 	`
@@ -121,8 +125,7 @@ func (r *customerRepository) FindByEmail(ctx context.Context, email string) (*mo
 
 func (r *customerRepository) FindByAPIKey(ctx context.Context, apiKey string) (*models.Customer, error) {
 	query := `
-		SELECT id, name, email, phone, address, city, state, zip, country,
-		       api_key_hash, is_active, last_used_at, created_at, updated_at
+		SELECT ` + customerColumns + `
 		FROM llm_meter.customers
 		WHERE api_key_hash = $1
 	`
