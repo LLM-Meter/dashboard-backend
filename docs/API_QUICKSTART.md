@@ -53,118 +53,168 @@ curl -X POST http://localhost:8080/api/v1/customers/register \
 
 ## Step 2: Track LLM Usage Events
 
-Now you can track your LLM API calls by posting usage events.
+Post one event per LLM API call. Send the provider's **raw `usage` object exactly as the provider
+returned it**; the backend converts it into billing buckets (uncached input, cache reads, cache writes,
+output) and prices it.
 
-### Basic Usage Event
+### Single event — `POST /api/v1/usage-events`
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/usage-events \
   -H "Authorization: Bearer llm_rOI91MCOVhfvOC5-6eLj7d_ON62Y3TZnWM4Ffo4Jvjo=" \
   -H "Content-Type: application/json" \
   -d '{
-    "timestamp": "2026-01-10T19:05:00Z",
-    "model": "gpt-4-turbo",
-    "provider_id": "openai",
-    "input_tokens": 1000,
-    "output_tokens": 500,
+    "event_id": "evt_01JDXYZ",
+    "timestamp": "2026-11-21T10:15:00Z",
+    "provider": "anthropic",
+    "model": "claude-sonnet-4-5-20250929",
+    "usage": {
+      "input_tokens": 1200,
+      "cache_creation_input_tokens": 2000,
+      "cache_read_input_tokens": 8000,
+      "output_tokens": 450
+    },
     "aggregators": {
-      "team": "engineering",
-      "project": "chatbot",
-      "environment": "production"
+      "feature":  { "value": "chat" },
+      "customer": { "value": "acme", "metric_type": "customer" }
     }
   }'
 ```
 
-### Response
+Response `202 Accepted`:
 
 ```json
 {
-  "id": 1,
-  "timestamp": "2026-01-10T19:05:00Z",
-  "model": "gpt-4-turbo",
-  "provider_id": "openai",
-  "customer_id": 1,
-  "input_tokens": 1000,
-  "output_tokens": 500,
-  "cost": 0.025,
-  "currency": "USD",
-  "aggregators": {
-    "team": "engineering",
-    "project": "chatbot",
-    "environment": "production",
-    "gpt-4-turbo": "gpt-4-turbo"
+  "success": true,
+  "data": {
+    "event_id": "evt_01JDXYZ",
+    "status": "accepted",
+    "cost": 0.02025,
+    "cost_source": "computed",
+    "priced_model": "claude-sonnet-4-5"
   }
 }
 ```
 
-**Note:** 
-- The `timestamp` field is **required** and must be in ISO 8601 format (e.g., `2026-01-10T19:05:00Z`)
-- The `cost` is automatically calculated based on model pricing
-- The model name is automatically added as an aggregator
+### Request fields
 
----
+| Field | Required | Notes |
+|---|---|---|
+| `event_id` | no | 1–128 chars, `^[A-Za-z0-9_\-:.]+$`. Used for idempotency. If absent the server generates a UUID (no dedupe possible). |
+| `timestamp` | no | RFC3339. Defaults to server time. Must be within the last 30 days and at most 5 minutes in the future. |
+| `provider` | **yes** | `openai`, `anthropic`, `google`, or any other string (unpriced unless it has a price row). `provider_id` is accepted as a deprecated alias. |
+| `model` | **yes** | Exactly what the provider returned; dated snapshots such as `gpt-4o-2024-08-06` are priced as `gpt-4o`. |
+| `usage_format` | no | `openai_chat`, `openai_responses`, `anthropic`, `gemini`, `normalized`. Auto-detected when absent (see below). |
+| `usage` | **yes** | The provider's raw usage object (or the normalized object below). |
+| `service_tier` | no | `standard` (default), `batch`, `flex`, `priority`. Unknown values are treated as `standard`. For Anthropic, `usage.service_tier` is used when this is absent. |
+| `cost` | no | USD. If sent (not `null`) it is stored as-is (`cost_source = "client"`), rounded to 6 decimals. |
+| `aggregators` | no | Up to 20 keys matching `^[a-z0-9_]{1,64}$`; `model` and `provider` are reserved (added by the server). Each needs a `value` (1–256 chars) and optional `metric_type`. |
 
-## More Examples
+Response fields:
 
-### Track GPT-3.5 Turbo Usage
+- `status`: `accepted`, or `duplicate` when an event with the same `event_id` **and** `timestamp`
+  was already stored (nothing is written; the stored row's `cost`/`cost_source`/`priced_model` are returned).
+  Retries must resend the same `timestamp`; the same `event_id` with a different `timestamp` is stored again.
+- `cost_source`: `computed` (priced from the pricing table), `client` (you sent `cost`), or
+  `unpriced` (no price for the model; stored with `cost = 0` and never rejected).
+- `priced_model`: the pricing-table model used, or `null`.
+
+Errors: `400` with an `errors` array for validation failures, `413` if the body exceeds 64 KB.
+
+### Batch — `POST /api/v1/usage-events/batch`
+
+Send 1 to 500 events (body limit 2 MB). Each event is validated independently; the response is
+always `200` when the envelope parses, with one result per input event, in order.
 
 ```bash
-curl -X POST http://localhost:8080/api/v1/usage-events \
+curl -X POST http://localhost:8080/api/v1/usage-events/batch \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "timestamp": "2026-01-10T19:10:00Z",
-    "model": "gpt-3.5-turbo",
-    "provider_id": "openai",
-    "input_tokens": 500,
-    "output_tokens": 250,
-    "aggregators": {
-      "team": "support",
-      "service": "customer-chat"
-    }
+    "events": [
+      { "event_id": "evt_a", "provider": "openai", "model": "gpt-4o-mini",
+        "usage": { "prompt_tokens": 1200, "completion_tokens": 300 } },
+      { "event_id": "evt_b", "provider": "openai", "model": "gpt-4o",
+        "usage": { "prompt_tokens": 100, "prompt_tokens_details": { "cached_tokens": 200 } } }
+    ]
   }'
 ```
 
-### Track Claude Usage
-
-```bash
-curl -X POST http://localhost:8080/api/v1/usage-events \
-  -H "Authorization: Bearer YOUR_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "timestamp": "2026-01-10T19:15:00Z",
-    "model": "claude-3-sonnet-20240229",
-    "provider_id": "anthropic",
-    "input_tokens": 2000,
-    "output_tokens": 1000,
-    "aggregators": {
-      "team": "data-science",
-      "project": "ml-training",
-      "environment": "development"
-    }
-  }'
+```json
+{
+  "success": true,
+  "data": {
+    "accepted": 1, "duplicates": 0, "rejected": 1,
+    "results": [
+      { "index": 0, "event_id": "evt_a", "status": "accepted", "cost": 0.00036, "cost_source": "computed", "priced_model": "gpt-4o-mini" },
+      { "index": 1, "event_id": "evt_b", "status": "rejected", "priced_model": null,
+        "errors": [ { "field": "usage", "message": "cached tokens exceed prompt tokens" } ] }
+    ]
+  }
+}
 ```
 
-### Track with Specific Timestamp
+`0` or more than `500` events returns `400`. A database failure returns `500` for the whole request;
+retrying is safe because of `event_id` idempotency.
 
-For batch processing or historical data, specify the exact timestamp when the LLM call occurred:
+### Usage formats
+
+When `usage_format` is absent it is detected in this order (first match wins):
+
+1. `provider = openai` and `usage` has `prompt_tokens` → `openai_chat`
+2. `provider = openai` and `usage` has `input_tokens` → `openai_responses`
+3. `provider = anthropic` → `anthropic`
+4. `provider = google` or `usage` has `promptTokenCount` → `gemini`
+5. otherwise → `normalized`
+
+| Format | Send | Mapping |
+|---|---|---|
+| `openai_chat` | Chat Completions `usage` | input = `prompt_tokens − prompt_tokens_details.cached_tokens`; cached = `cached_tokens`; output = `completion_tokens` (includes reasoning) |
+| `openai_responses` | Responses API `usage` | input = `input_tokens − input_tokens_details.cached_tokens`; output = `output_tokens` |
+| `anthropic` | Messages `usage` | input = `input_tokens` (already excludes cache); cached = `cache_read_input_tokens`; cache writes from `cache_creation.ephemeral_5m/1h_input_tokens`, else `cache_creation_input_tokens` (5-minute rate) |
+| `gemini` | `usageMetadata` | input = `promptTokenCount + toolUsePromptTokenCount − cachedContentTokenCount`; output = `candidatesTokenCount + thoughtsTokenCount` |
+| `normalized` | our own object | taken as-is (see below) |
+
+Missing keys count as 0; negative or non-integer counts are rejected; unknown keys are ignored.
+
+### Normalized usage (other providers or pre-computed counts)
+
+```json
+{
+  "input_tokens": 1000,
+  "cached_input_tokens": 0,
+  "cache_write_tokens": 0,
+  "cache_write_1h_tokens": 0,
+  "output_tokens": 200,
+  "reasoning_tokens": 0
+}
+```
+
+**`input_tokens` here means uncached input only** (billed at the full input price). Put cache reads in
+`cached_input_tokens` and cache writes in `cache_write_tokens` (5-minute / unknown TTL) or
+`cache_write_1h_tokens`. `output_tokens` must already include reasoning tokens; `reasoning_tokens` is
+informational and not billed again.
+
+### How cost is computed
+
+```
+cost = ( input × input_price + cached × cached_price + cache_write_5m × write_price
+       + cache_write_1h × write_1h_price + output × output_price ) / 1,000,000
+       × (batch_multiplier if service_tier = "batch" else 1)
+```
+
+Missing cache prices fall back to the input price (1-hour writes fall back to the 5-minute write
+price first). `flex` and `priority` tiers are billed at standard rates for now. Prices are versioned,
+so each event is priced with the version valid at its `timestamp`.
+
+### Models without pricing
+
+Events for models with no price row are stored with `cost = 0` and `cost_source = "unpriced"`.
+List them with:
 
 ```bash
-curl -X POST http://localhost:8080/api/v1/usage-events \
-  -H "Authorization: Bearer YOUR_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "timestamp": "2026-01-10T15:30:00Z",
-    "model": "gpt-4o",
-    "provider_id": "openai",
-    "input_tokens": 3000,
-    "output_tokens": 1500,
-    "aggregators": {
-      "team": "engineering",
-      "project": "api",
-      "environment": "staging"
-    }
-  }'
+curl "http://localhost:8080/api/v1/dashboard/unpriced-models?start_date=2026-11-01&end_date=2026-11-21" \
+  -H "Authorization: Bearer YOUR_API_KEY"
 ```
 
 ---
@@ -247,19 +297,31 @@ curl -X GET "http://localhost:8080/api/v1/dashboard/top-costs?aggregator_name=te
 
 ## Supported Models
 
-### OpenAI
-- `gpt-4o` - $5/$15 per 1M tokens (input/output)
-- `gpt-4-turbo` - $10/$30 per 1M tokens
-- `gpt-3.5-turbo` - $0.50/$1.50 per 1M tokens
+Prices (USD per 1M tokens) are seeded from `migrations/seed_data.sql` and managed through the admin
+API (`/api/v1/admin/llm-models`, requires `ADMIN_API_KEY`). `GET /api/v1/dashboard/models` lists the
+current prices.
 
-### Anthropic
-- `claude-3-opus-20240229` - $15/$75 per 1M tokens
-- `claude-3-sonnet-20240229` - $3/$15 per 1M tokens
-- `claude-3-haiku-20240307` - $0.25/$1.25 per 1M tokens
+| Provider | Model | Input | Cached input | Cache write 5m / 1h | Output |
+|---|---|---|---|---|---|
+| openai | `gpt-4o` | 2.50 | 1.25 | – | 10.00 |
+| openai | `gpt-4o-mini` | 0.15 | 0.075 | – | 0.60 |
+| openai | `gpt-4.1` | 2.00 | 0.50 | – | 8.00 |
+| openai | `gpt-4.1-mini` | 0.40 | 0.10 | – | 1.60 |
+| openai | `gpt-4.1-nano` | 0.10 | 0.025 | – | 0.40 |
+| openai | `o3` | 2.00 | 0.50 | – | 8.00 |
+| openai | `o4-mini` | 1.10 | 0.275 | – | 4.40 |
+| openai | `text-embedding-3-small` | 0.02 | – | – | 0.00 |
+| anthropic | `claude-opus-4-1` | 15.00 | 1.50 | 18.75 / 30.00 | 75.00 |
+| anthropic | `claude-sonnet-4-5` | 3.00 | 0.30 | 3.75 / 6.00 | 15.00 |
+| anthropic | `claude-sonnet-4` | 3.00 | 0.30 | 3.75 / 6.00 | 15.00 |
+| anthropic | `claude-haiku-4-5` | 1.00 | 0.10 | 1.25 / 2.00 | 5.00 |
+| anthropic | `claude-3-5-haiku` | 0.80 | 0.08 | 1.00 / 1.60 | 4.00 |
+| google | `gemini-2.5-pro` | 1.25 | 0.125 | – | 10.00 |
+| google | `gemini-2.5-flash` | 0.30 | 0.03 | – | 2.50 |
+| google | `gemini-2.5-flash-lite` | 0.10 | 0.01 | – | 0.40 |
 
-### Google
-- `gemini-pro` - $0.125/$0.375 per 1M tokens
-- `gemini-1.5-flash` - $0.35/$1.05 per 1M tokens
+All models use a batch multiplier of 0.5. Dated snapshot names (e.g. `claude-sonnet-4-5-20250929`)
+resolve to the longest matching model above.
 
 ---
 
@@ -274,7 +336,7 @@ Aggregators are custom dimensions you can use to slice and analyze your costs. C
 - **user** - Which user or customer
 - **feature** - Which feature (e.g., "autocomplete", "translation", "sentiment")
 
-You can use any aggregator names and values that make sense for your use case. The model name is automatically added as an aggregator with type "model".
+You can use any aggregator names and values that make sense for your use case. The server always adds a `provider` aggregator and a `model` aggregator (the priced model, e.g. `gpt-4o` for `gpt-4o-2024-08-06`, or the lower-cased raw model when unpriced), so those two keys are reserved.
 
 ---
 
@@ -294,33 +356,27 @@ You can use any aggregator names and values that make sense for your use case. T
 
 ```json
 {
-  "error": "Invalid request body or validation errors",
-  "validation_errors": [
-    {
-      "field": "timestamp",
-      "message": "timestamp is required"
-    },
-    {
-      "field": "input_tokens",
-      "message": "input_tokens is required"
-    }
+  "success": false,
+  "errors": [
+    { "field": "usage", "message": "usage is required" },
+    { "field": "aggregators.model", "message": "aggregator key \"model\" is reserved" }
   ]
 }
 ```
 
 **Solution:** Check the validation errors and fix your request body. Common issues:
-- Missing required fields: `timestamp`, `model`, `provider_id`, `input_tokens`, `output_tokens`, `aggregators`
-- Invalid timestamp format (must be ISO 8601: `YYYY-MM-DDTHH:MM:SSZ`)
+- Missing required fields: `provider`, `model`, `usage`
+- `timestamp` older than 30 days or more than 5 minutes in the future
+- Cached tokens larger than prompt tokens in `usage`
 
-### 500 Internal Server Error
+### 413 Request Entity Too Large
 
-```json
-{
-  "error": "model gpt-5 is not supported"
-}
-```
+The body exceeded 64 KB (single event) or 2 MB (batch). Split the batch.
 
-**Solution:** Make sure you're using a supported model from the list above.
+### Unknown models
+
+Events for models without pricing are **not** rejected; they are stored with `cost_source = "unpriced"`.
+Use `GET /api/v1/dashboard/unpriced-models` to find them.
 
 ---
 
@@ -329,7 +385,7 @@ You can use any aggregator names and values that make sense for your use case. T
 1. **Save your API key securely** - Store it in environment variables or a secrets manager
 2. **Use meaningful aggregators** - Choose aggregators that help you understand your costs
 3. **Track all LLM calls** - Post an event for every LLM API call in your application
-4. **Use accurate timestamps** - Always include the actual timestamp when the LLM call occurred (required in ISO 8601 format)
+4. **Use accurate timestamps and stable event IDs** - Send the time the LLM call occurred and a unique `event_id`, and resend both unchanged on retries so duplicates are detected
 5. **Monitor regularly** - Check your top costs dashboard frequently to identify expensive operations
 
 ---
