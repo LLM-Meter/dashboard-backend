@@ -17,7 +17,7 @@ Start the service:
 make start
 ```
 
-This will build and start the service with PostgreSQL, run migrations, seed sample data, and start the API server on `http://localhost:8080`.
+This will build and start the service with PostgreSQL, run migrations, seed sample data, and start the API server on `http://localhost:8080`. The seed creates a demo customer whose dev-only API key is `llm_demo_key_0001` (see `docs/API_QUICKSTART.md`).
 
 Stop the service:
 

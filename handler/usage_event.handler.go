@@ -3,7 +3,6 @@ package handler
 import (
 	"encoding/json"
 	"errors"
-	"log"
 	"net/http"
 
 	"github.com/LLM-Meter/dashboard-backend/dtos"
@@ -45,8 +44,7 @@ func (h *UsageEventHandler) CreateEvent(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err != nil {
-		log.Printf("create usage event: %v", err)
-		RespondWithInternalError(w)
+		RespondWithInternalError(w, r, err)
 		return
 	}
 
@@ -74,8 +72,7 @@ func (h *UsageEventHandler) CreateEventsBatch(w http.ResponseWriter, r *http.Req
 
 	resp, err := h.service.CreateEvents(r.Context(), customerID, req.Events)
 	if err != nil {
-		log.Printf("create usage events batch: %v", err)
-		RespondWithInternalError(w)
+		RespondWithInternalError(w, r, err)
 		return
 	}
 

@@ -36,9 +36,11 @@ CREATE INDEX IF NOT EXISTS idx_customers_is_active ON llm_meter.customers(is_act
 CREATE TABLE IF NOT EXISTS llm_meter.aggregators (
     id BIGSERIAL PRIMARY KEY,
     name VARCHAR(255) NOT NULL,
+    display_name TEXT,
     type VARCHAR(100),
     customer_id BIGINT REFERENCES llm_meter.customers(id) ON DELETE CASCADE,
-    metric_type VARCHAR(100) -- ex: customer, feature, etc. do not query this has very high cardinality
+    metric_type VARCHAR(100), -- ex: customer, feature, etc. do not query this has very high cardinality
+    possible_values TEXT[]
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS uk_aggregators_name_customer_id ON llm_meter.aggregators(name, customer_id);
@@ -144,21 +146,61 @@ CREATE TABLE IF NOT EXISTS llm_meter.aggregation_watermark (
 CREATE INDEX IF NOT EXISTS idx_watermark_customer ON llm_meter.aggregation_watermark(customer_id, aggregation_name);
 
 -- ============================================================================
--- 7. PROCESSING STATE TABLE (For maintenance/monitoring)
+-- 7. OVERVIEW CARDS TABLE (dashboard layout)
 -- ============================================================================
-CREATE TABLE IF NOT EXISTS llm_meter.usage_events_processing_state (
-    event_id BIGINT NOT NULL,
-    aggregation_name TEXT NOT NULL,
-    processed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (event_id, aggregation_name, processed_at)
-) PARTITION BY RANGE (processed_at);
+CREATE TABLE IF NOT EXISTS llm_meter.overview_cards (
+    id BIGSERIAL PRIMARY KEY,
+    customer_id BIGINT NOT NULL REFERENCES llm_meter.customers(id) ON DELETE CASCADE,
+    card_type VARCHAR(50) NOT NULL CHECK (card_type IN ('provider', 'dimension')),
+    card_name VARCHAR(255) NOT NULL,
+    provider_name VARCHAR(64),
+    group_by_dimension VARCHAR(255),
+    index INTEGER NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    UNIQUE (customer_id, index),
+    CHECK (
+        (card_type = 'provider'  AND provider_name IS NOT NULL AND group_by_dimension IS NULL) OR
+        (card_type = 'dimension' AND group_by_dimension IS NOT NULL AND provider_name IS NULL)
+    )
+);
 
-CREATE INDEX IF NOT EXISTS idx_state_event_agg ON llm_meter.usage_events_processing_state(event_id, aggregation_name);
-CREATE INDEX IF NOT EXISTS idx_state_aggregation ON llm_meter.usage_events_processing_state(aggregation_name, processed_at DESC);
-CREATE INDEX IF NOT EXISTS idx_state_processed_at ON llm_meter.usage_events_processing_state(processed_at);
+CREATE INDEX IF NOT EXISTS idx_overview_cards_customer_id ON llm_meter.overview_cards(customer_id);
 
 -- ============================================================================
--- 8. CREATE INITIAL PARTITIONS
+-- 8. TIMESERIES GRAPHS TABLE (dashboard layout)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS llm_meter.timeseries_graphs (
+    id BIGSERIAL PRIMARY KEY,
+    customer_id BIGINT NOT NULL REFERENCES llm_meter.customers(id) ON DELETE CASCADE,
+    graph_name VARCHAR(255) NOT NULL,
+    group_by_dimension VARCHAR(255),
+    index INTEGER NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    UNIQUE (customer_id, index)
+);
+
+CREATE INDEX IF NOT EXISTS idx_timeseries_graphs_customer_id ON llm_meter.timeseries_graphs(customer_id);
+
+-- ============================================================================
+-- 9. TOP COST BY DIMENSION GRAPHS TABLE (dashboard layout)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS llm_meter.top_cost_by_dimension_graphs (
+    id BIGSERIAL PRIMARY KEY,
+    customer_id BIGINT NOT NULL REFERENCES llm_meter.customers(id) ON DELETE CASCADE,
+    graph_name VARCHAR(255) NOT NULL,
+    group_by_dimension VARCHAR(255) NOT NULL,
+    index INTEGER NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    UNIQUE (customer_id, index)
+);
+
+CREATE INDEX IF NOT EXISTS idx_top_cost_by_dimension_graphs_customer_id ON llm_meter.top_cost_by_dimension_graphs(customer_id);
+
+-- ============================================================================
+-- 10. CREATE INITIAL PARTITIONS
 -- ============================================================================
 
 -- Usage events partitions (previous month + current + next 2 months)
@@ -203,25 +245,8 @@ BEGIN
     END LOOP;
 END $$;
 
--- Processing state partitions (previous month + current + next 2 months)
-DO $$
-DECLARE
-    start_date TIMESTAMPTZ;
-    end_date TIMESTAMPTZ;
-    partition_name TEXT;
-BEGIN
-    FOR i IN -1..2 LOOP
-        start_date := DATE_TRUNC('month', NOW() + (i || ' months')::INTERVAL);
-        end_date := DATE_TRUNC('month', NOW() + ((i + 1) || ' months')::INTERVAL);
-        partition_name := 'usage_events_processing_state_' || TO_CHAR(start_date, 'YYYY_MM');
-        
-        EXECUTE format('CREATE TABLE IF NOT EXISTS llm_meter.%I PARTITION OF llm_meter.usage_events_processing_state FOR VALUES FROM (%L) TO (%L)', 
-            partition_name, start_date, end_date);
-    END LOOP;
-END $$;
-
 -- ============================================================================
--- 9. TRIGGERS
+-- 11. TRIGGERS
 -- ============================================================================
 
 CREATE OR REPLACE FUNCTION llm_meter.update_updated_at_column()

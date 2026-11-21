@@ -7,6 +7,18 @@ This guide shows you how to start using the LLM Meter API to track your LLM usag
 - LLM Meter service running at `http://localhost:8080`
 - `curl` or any HTTP client
 
+## Demo account (dev only)
+
+A fresh dev database (`docker compose -f docker-compose.dev.yml down -v && make dev-docker`) is seeded by
+`scripts/seed.sql` with a customer **Demo Co** and 30 days of usage events. Use its API key to try the
+dashboard right away (the charts fill in within ~2 minutes of startup, once the aggregation job has run):
+
+```
+Authorization: Bearer llm_demo_key_0001
+```
+
+This key is for local development only. To get your own key, register a customer as below.
+
 ## Step 1: Register a New Customer
 
 First, create a customer account to get your API key.
@@ -28,26 +40,36 @@ curl -X POST http://localhost:8080/api/v1/customers/register \
 
 ### Response
 
+`201 Created`:
+
 ```json
 {
-  "customer": {
-    "id": 1,
-    "name": "Acme Corporation",
-    "email": "api@acme.com",
-    "phone": "+1-555-0100",
-    "city": "San Francisco",
-    "state": "CA",
-    "country": "USA",
-    "is_active": true,
-    "created_at": "2026-01-10T19:00:00Z",
-    "updated_at": "2026-01-10T19:00:00Z"
-  },
-  "api_key": "llm_rOI91MCOVhfvOC5-6eLj7d_ON62Y3TZnWM4Ffo4Jvjo=",
-  "message": "Customer registered successfully. Please save your API key securely."
+  "success": true,
+  "data": {
+    "customer": {
+      "id": 1,
+      "name": "Acme Corporation",
+      "email": "api@acme.com",
+      "phone": "+1-555-0100",
+      "city": "San Francisco",
+      "state": "CA",
+      "country": "USA",
+      "is_active": true,
+      "created_at": "2026-01-10T19:00:00Z",
+      "updated_at": "2026-01-10T19:00:00Z"
+    },
+    "api_key": "llm_rOI91MCOVhfvOC5-6eLj7d_ON62Y3TZnWM4Ffo4Jvjo=",
+    "message": "Customer registered successfully. Please save your API key securely."
+  }
 }
 ```
 
-**⚠️ Important:** Save your API key securely! It cannot be retrieved later (only regenerated).
+An email that is already registered returns `409` with
+`{"success": false, "error": "an account with this email already exists"}`.
+
+**⚠️ Important:** Save your API key securely! It cannot be retrieved later (only regenerated with
+`POST /api/v1/customers/regenerate-key`). `GET /api/v1/customers/me` returns your account in the same
+`{"success": true, "data": {...}}` envelope.
 
 ---
 
@@ -221,77 +243,55 @@ curl "http://localhost:8080/api/v1/dashboard/unpriced-models?start_date=2026-11-
 
 ## Step 3: Query Cost Aggregations
 
-After your events are processed (runs every 1 minute), you can query aggregated costs.
+Events are rolled up into daily costs by a background job (every minute in dev, with a 30-second lag),
+so new events show up on the dashboard within about 1–2 minutes.
 
-### Get Top Costs by Team
+Dates are inclusive **UTC days** in `YYYY-MM-DD` format; `start_date` must be on or before `end_date`
+and the range can be at most 366 days. Response shapes are in `api-contracts/`.
+
+### Total cost per day — `GET /api/v1/dashboard/total-cost-timeseries`
 
 ```bash
-curl -X GET "http://localhost:8080/api/v1/dashboard/top-costs?aggregator_name=team&limit=5" \
+curl "http://localhost:8080/api/v1/dashboard/total-cost-timeseries?start_date=2026-11-01&end_date=2026-11-21" \
   -H "Authorization: Bearer YOUR_API_KEY"
 ```
 
-### Response
+### Cost per day by dimension — `GET /api/v1/dashboard/ai-cost-timeseries-by-dimension`
 
-```json
-{
-  "success": true,
-  "data": {
-    "count": 3,
-    "items": [
-      {
-        "customer_id": 1,
-        "date": "2026-01-10T00:00:00Z",
-        "aggregator_name": "team",
-        "aggregator_value": "engineering",
-        "aggregator_type": "metric",
-        "cost": 125.50,
-        "input_tokens": 50000,
-        "output_tokens": 25000,
-        "currency": "USD",
-        "created_at": "2026-01-10T19:00:00Z",
-        "updated_at": "2026-01-10T19:05:00Z"
-      },
-      {
-        "aggregator_name": "team",
-        "aggregator_value": "data-science",
-        "aggregator_type": "metric",
-        "cost": 89.25,
-        "input_tokens": 35000,
-        "output_tokens": 18000
-      },
-      {
-        "aggregator_name": "team",
-        "aggregator_value": "support",
-        "aggregator_type": "metric",
-        "cost": 12.50,
-        "input_tokens": 10000,
-        "output_tokens": 5000
-      }
+```bash
+curl "http://localhost:8080/api/v1/dashboard/ai-cost-timeseries-by-dimension?start_date=2026-11-01&end_date=2026-11-21&dimension=feature" \
+  -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+Days are ascending and every day lists the same values in the same order (highest total spend first).
+
+### Total cost by dimension — `GET /api/v1/dashboard/total-ai-cost-by-dimension`
+
+```bash
+curl "http://localhost:8080/api/v1/dashboard/total-ai-cost-by-dimension?start_date=2026-11-01&end_date=2026-11-21&dimension=model" \
+  -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+### Overview cards — `POST /api/v1/dashboard/cost-overview`
+
+Takes a JSON body because it carries a list of 1–5 card specs:
+
+```bash
+curl -X POST http://localhost:8080/api/v1/dashboard/cost-overview \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "start_date": "2026-11-01",
+    "end_date": "2026-11-21",
+    "cards": [
+      { "card_type": "provider", "provider_name": "openai" },
+      { "card_type": "dimension", "dimension_name": "feature" }
     ]
-  }
-}
+  }'
 ```
 
-### Get Top Costs by Project
-
-```bash
-curl -X GET "http://localhost:8080/api/v1/dashboard/top-costs?aggregator_name=project&limit=10" \
-  -H "Authorization: Bearer YOUR_API_KEY"
-```
-
-### Get Top Costs by Model
-
-```bash
-curl -X GET "http://localhost:8080/api/v1/dashboard/top-costs?aggregator_name=gpt-4-turbo&limit=5" \
-  -H "Authorization: Bearer YOUR_API_KEY"
-```
-
-### Filter by Date Range
-
-```bash
-curl -X GET "http://localhost:8080/api/v1/dashboard/top-costs?aggregator_name=team&start_date=2026-01-01&end_date=2026-01-31&limit=10" \
-  -H "Authorization: Bearer YOUR_API_KEY"
-```
+`delta_from_last_period` compares with the period of the same length immediately before and is `null`
+when that period had no spend.
 
 ---
 
@@ -346,7 +346,8 @@ You can use any aggregator names and values that make sense for your use case. T
 
 ```json
 {
-  "error": "Unauthorized"
+  "success": false,
+  "error": "Invalid API key"
 }
 ```
 
@@ -386,7 +387,7 @@ Use `GET /api/v1/dashboard/unpriced-models` to find them.
 2. **Use meaningful aggregators** - Choose aggregators that help you understand your costs
 3. **Track all LLM calls** - Post an event for every LLM API call in your application
 4. **Use accurate timestamps and stable event IDs** - Send the time the LLM call occurred and a unique `event_id`, and resend both unchanged on retries so duplicates are detected
-5. **Monitor regularly** - Check your top costs dashboard frequently to identify expensive operations
+5. **Monitor regularly** - Check the dashboard frequently to identify expensive operations
 
 ---
 

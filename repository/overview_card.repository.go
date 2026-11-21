@@ -9,7 +9,7 @@ import (
 )
 
 type OverviewCardRepository interface {
-	Create(ctx context.Context, card *models.OverviewCard) error
+	Create(ctx context.Context, card *models.OverviewCard, index *int) error
 	GetAll(ctx context.Context, customerID int64) ([]*models.OverviewCard, error)
 	Delete(ctx context.Context, id int64, customerID int64) error
 }
@@ -22,19 +22,24 @@ func NewOverviewCardRepository(db *pgxpool.Pool) OverviewCardRepository {
 	return &overviewCardRepository{db: db}
 }
 
-func (r *overviewCardRepository) Create(ctx context.Context, card *models.OverviewCard) error {
+func (r *overviewCardRepository) Create(ctx context.Context, card *models.OverviewCard, index *int) error {
 	query := `
-		INSERT INTO llm_meter.overview_cards (customer_id, card_type, card_name, group_by_dimension, index, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
-		RETURNING id, created_at, updated_at
+		INSERT INTO llm_meter.overview_cards (customer_id, card_type, card_name, provider_name, group_by_dimension, index)
+		VALUES ($1, $2, $3, $4, $5,
+		        COALESCE($6::int, (SELECT COALESCE(MAX(index) + 1, 0) FROM llm_meter.overview_cards WHERE customer_id = $1)))
+		RETURNING id, index, created_at, updated_at
 	`
 	err := r.db.QueryRow(ctx, query,
 		card.CustomerID,
 		card.CardType,
 		card.CardName,
+		card.ProviderName,
 		card.GroupByDimension,
-		card.Index,
-	).Scan(&card.ID, &card.CreatedAt, &card.UpdatedAt)
+		index,
+	).Scan(&card.ID, &card.Index, &card.CreatedAt, &card.UpdatedAt)
+	if isUniqueViolation(err, "") {
+		return ErrConflict
+	}
 	if err != nil {
 		return fmt.Errorf("failed to create overview card: %w", err)
 	}
@@ -43,7 +48,7 @@ func (r *overviewCardRepository) Create(ctx context.Context, card *models.Overvi
 
 func (r *overviewCardRepository) GetAll(ctx context.Context, customerID int64) ([]*models.OverviewCard, error) {
 	query := `
-		SELECT id, customer_id, card_type, card_name, group_by_dimension, index, created_at, updated_at
+		SELECT id, customer_id, card_type, card_name, provider_name, group_by_dimension, index, created_at, updated_at
 		FROM llm_meter.overview_cards
 		WHERE customer_id = $1
 		ORDER BY index ASC
@@ -62,6 +67,7 @@ func (r *overviewCardRepository) GetAll(ctx context.Context, customerID int64) (
 			&card.CustomerID,
 			&card.CardType,
 			&card.CardName,
+			&card.ProviderName,
 			&card.GroupByDimension,
 			&card.Index,
 			&card.CreatedAt,
@@ -71,6 +77,9 @@ func (r *overviewCardRepository) GetAll(ctx context.Context, customerID int64) (
 			return nil, fmt.Errorf("failed to scan overview card: %w", err)
 		}
 		cards = append(cards, &card)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to iterate overview cards: %w", err)
 	}
 	return cards, nil
 }
@@ -82,7 +91,7 @@ func (r *overviewCardRepository) Delete(ctx context.Context, id int64, customerI
 		return fmt.Errorf("failed to delete overview card: %w", err)
 	}
 	if result.RowsAffected() == 0 {
-		return fmt.Errorf("overview card not found")
+		return ErrNotFound
 	}
 	return nil
 }

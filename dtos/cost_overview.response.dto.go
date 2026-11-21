@@ -1,6 +1,6 @@
 package dtos
 
-// CostOverviewResponse is the response for GET /cost_overview.
+// CostOverviewResponse is the response for POST /dashboard/cost-overview.
 type CostOverviewResponse struct {
 	Cards []CostOverviewCardResponse `json:"cards"`
 }
@@ -12,11 +12,12 @@ type CostOverviewCardResponse interface {
 }
 
 // CostOverviewProviderCardResponse is a provider card: costs by provider with model breakdown.
+// DeltaFromLastPeriod is null when the previous period had no spend.
 type CostOverviewProviderCardResponse struct {
 	CardType            string                  `json:"card_type"` // "provider"
 	ProviderID          string                  `json:"provider_id"`
 	TotalCost           float64                 `json:"total_cost"`
-	DeltaFromLastPeriod float64                 `json:"delta_from_last_period"`
+	DeltaFromLastPeriod *float64                `json:"delta_from_last_period"`
 	ModelBreakdown      []CostOverviewModelCost `json:"model_breakdown"`
 }
 
@@ -33,14 +34,14 @@ func (CostOverviewDimensionCardResponse) sealedCostOverviewCard() {}
 
 // CostOverviewModelCost is one row in provider card model breakdown.
 type CostOverviewModelCost struct {
-	ModelName           string  `json:"model_name"`
-	TotalCost           float64 `json:"total_cost"`
-	DeltaFromLastPeriod float64 `json:"delta_from_last_period"`
+	ModelName           string   `json:"model_name"`
+	TotalCost           float64  `json:"total_cost"`
+	DeltaFromLastPeriod *float64 `json:"delta_from_last_period"`
 }
 
 // CostOverviewDimensionRow is one row in dimension card.
 type CostOverviewDimensionRow struct {
-	DimensionValue      string  `json:"dimension_value"`
-	Cost                float64 `json:"cost"`
-	DeltaFromLastPeriod float64 `json:"delta_from_last_period"`
+	DimensionValue      string   `json:"dimension_value"`
+	Cost                float64  `json:"cost"`
+	DeltaFromLastPeriod *float64 `json:"delta_from_last_period"`
 }

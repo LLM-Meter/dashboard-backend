@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 
 	"github.com/go-playground/validator/v10"
@@ -62,9 +63,10 @@ func RespondWithError(w http.ResponseWriter, statusCode int, message string) {
 	})
 }
 
-// RespondWithInternalError sends 500 with a generic message. Use for any internal
-// failure (DB, services, etc.) so implementation details are not exposed.
-func RespondWithInternalError(w http.ResponseWriter) {
+// RespondWithInternalError logs err and sends 500 with a generic message so
+// implementation details are not exposed to the client.
+func RespondWithInternalError(w http.ResponseWriter, r *http.Request, err error) {
+	log.Printf("internal error: %s %s: %v", r.Method, r.URL.Path, err)
 	RespondWithError(w, http.StatusInternalServerError, ErrInternalServerError)
 }
 
@@ -84,6 +86,10 @@ func RespondWithCreated(w http.ResponseWriter, data interface{}) {
 		"success": true,
 		"data":    data,
 	})
+}
+
+func RespondWithNoContent(w http.ResponseWriter) {
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func RespondWithAccepted(w http.ResponseWriter, data interface{}) {

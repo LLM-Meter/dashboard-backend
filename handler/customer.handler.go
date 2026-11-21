@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/LLM-Meter/dashboard-backend/middleware"
@@ -51,15 +52,19 @@ type RegenerateAPIKeyResponse struct {
 	Message string `json:"message"`
 }
 
+type UpdateCustomerResponse struct {
+	Message string `json:"message"`
+}
+
 func (h *CustomerHandler) Register(w http.ResponseWriter, r *http.Request) {
 	var req RegisterCustomerRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, `{"error":"Invalid request body"}`, http.StatusBadRequest)
+		RespondWithError(w, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 
-	if errors := ValidateStruct(&req); len(errors) > 0 {
-		RespondWithValidationErrors(w, errors)
+	if errs := ValidateStruct(&req); len(errs) > 0 {
+		RespondWithValidationErrors(w, errs)
 		return
 	}
 
@@ -75,12 +80,16 @@ func (h *CustomerHandler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 
 	result, err := h.service.Register(r.Context(), customer)
+	if errors.Is(err, service.ErrEmailTaken) {
+		RespondWithError(w, http.StatusConflict, "an account with this email already exists")
+		return
+	}
 	if err != nil {
-		http.Error(w, `{"error":"Failed to register customer"}`, http.StatusInternalServerError)
+		RespondWithInternalError(w, r, err)
 		return
 	}
 
-	response := RegisterCustomerResponse{
+	RespondWithCreated(w, RegisterCustomerResponse{
 		Customer: models.CustomerResponse{
 			ID:        result.ID,
 			Name:      result.Name,
@@ -97,67 +106,59 @@ func (h *CustomerHandler) Register(w http.ResponseWriter, r *http.Request) {
 		},
 		APIKey:  result.APIKey,
 		Message: "Customer registered successfully. Please save your API key securely.",
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(response)
+	})
 }
 
 func (h *CustomerHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 	customerID, ok := middleware.GetCustomerID(r.Context())
 	if !ok {
-		http.Error(w, `{"error":"Unauthorized"}`, http.StatusUnauthorized)
+		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
 	customer, err := h.service.GetByID(r.Context(), customerID)
 	if err != nil {
-		http.Error(w, `{"error":"Failed to get customer details"}`, http.StatusInternalServerError)
+		RespondWithInternalError(w, r, err)
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(customer)
+	RespondWithSuccess(w, customer)
 }
 
 func (h *CustomerHandler) RegenerateAPIKey(w http.ResponseWriter, r *http.Request) {
 	customerID, ok := middleware.GetCustomerID(r.Context())
 	if !ok {
-		http.Error(w, `{"error":"Unauthorized"}`, http.StatusUnauthorized)
+		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
 	newAPIKey, err := h.service.RegenerateAPIKey(r.Context(), customerID)
 	if err != nil {
-		http.Error(w, `{"error":"Failed to regenerate API key"}`, http.StatusInternalServerError)
+		RespondWithInternalError(w, r, err)
 		return
 	}
 
-	response := RegenerateAPIKeyResponse{
+	RespondWithSuccess(w, RegenerateAPIKeyResponse{
 		APIKey:  newAPIKey,
 		Message: "API key regenerated successfully. Old key is now invalid.",
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(response)
+	})
 }
 
 func (h *CustomerHandler) Update(w http.ResponseWriter, r *http.Request) {
 	customerID, ok := middleware.GetCustomerID(r.Context())
 	if !ok {
-		http.Error(w, `{"error":"Unauthorized"}`, http.StatusUnauthorized)
+		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
 	var req UpdateCustomerRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, `{"error":"Invalid request body"}`, http.StatusBadRequest)
+		RespondWithError(w, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 
-	if errors := ValidateStruct(&req); len(errors) > 0 {
-		RespondWithValidationErrors(w, errors)
+	if errs := ValidateStruct(&req); len(errs) > 0 {
+		RespondWithValidationErrors(w, errs)
 		return
 	}
 
@@ -172,13 +173,10 @@ func (h *CustomerHandler) Update(w http.ResponseWriter, r *http.Request) {
 		Country: req.Country,
 	}
 
-	err := h.service.Update(r.Context(), customer)
-	if err != nil {
-		http.Error(w, `{"error":"Failed to update customer"}`, http.StatusInternalServerError)
+	if err := h.service.Update(r.Context(), customer); err != nil {
+		RespondWithInternalError(w, r, err)
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]string{"message": "Customer updated successfully"})
+	RespondWithSuccess(w, UpdateCustomerResponse{Message: "Customer updated successfully"})
 }

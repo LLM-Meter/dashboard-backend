@@ -87,7 +87,7 @@ func (s *JobCreatorService) run(ctx context.Context) {
 }
 
 func (s *JobCreatorService) createJobs(ctx context.Context) error {
-	customerIDs, err := s.aggregationWatermarkRepo.GetCustomerIDs(ctx, "daily_cost_aggregations")
+	customerIDs, err := s.aggregationWatermarkRepo.GetCustomerIDs(ctx, repository.DailyCostAggregationName)
 	if err != nil {
 		log.Printf("Failed to get customer IDs: %v", err)
 		return err
@@ -100,19 +100,25 @@ func (s *JobCreatorService) createJobs(ctx context.Context) error {
 
 	log.Printf("Creating aggregation jobs for %d customers", len(customerIDs))
 
-	// Create a job for each customer ID
+	// River's default ByState is kept: customizing it falls back to a slow deprecated unique path in v0.14.
+	insertOpts := &river.InsertOpts{UniqueOpts: river.UniqueOpts{ByArgs: true, ByPeriod: s.interval}}
+
 	for _, customerID := range customerIDs {
 		job := &AggregationJobArgs{
 			CustomerID: customerID,
 		}
 
-		_, err := s.riverClient.Insert(ctx, job, nil)
+		result, err := s.riverClient.Insert(ctx, job, insertOpts)
 		if err != nil {
 			log.Printf("Failed to insert job for customer ID %d: %v", customerID, err)
 			// Continue with other customers even if one fails
 			continue
 		}
 
+		if result.UniqueSkippedAsDuplicate {
+			log.Printf("skipped duplicate job for customer %d", customerID)
+			continue
+		}
 		log.Printf("Successfully created aggregation job for customer ID: %d", customerID)
 	}
 

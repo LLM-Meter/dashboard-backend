@@ -9,7 +9,7 @@ import (
 )
 
 type TopCostByDimensionGraphRepository interface {
-	Create(ctx context.Context, graph *models.TopCostByDimensionGraph) error
+	Create(ctx context.Context, graph *models.TopCostByDimensionGraph, index *int) error
 	GetAll(ctx context.Context, customerID int64) ([]*models.TopCostByDimensionGraph, error)
 	Delete(ctx context.Context, id int64, customerID int64) error
 }
@@ -22,18 +22,22 @@ func NewTopCostByDimensionGraphRepository(db *pgxpool.Pool) TopCostByDimensionGr
 	return &topCostByDimensionGraphRepository{db: db}
 }
 
-func (r *topCostByDimensionGraphRepository) Create(ctx context.Context, graph *models.TopCostByDimensionGraph) error {
+func (r *topCostByDimensionGraphRepository) Create(ctx context.Context, graph *models.TopCostByDimensionGraph, index *int) error {
 	query := `
-		INSERT INTO llm_meter.top_cost_by_dimension_graphs (customer_id, graph_name, group_by_dimension, index, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, NOW(), NOW())
-		RETURNING id, created_at, updated_at
+		INSERT INTO llm_meter.top_cost_by_dimension_graphs (customer_id, graph_name, group_by_dimension, index)
+		VALUES ($1, $2, $3,
+		        COALESCE($4::int, (SELECT COALESCE(MAX(index) + 1, 0) FROM llm_meter.top_cost_by_dimension_graphs WHERE customer_id = $1)))
+		RETURNING id, index, created_at, updated_at
 	`
 	err := r.db.QueryRow(ctx, query,
 		graph.CustomerID,
 		graph.GraphName,
 		graph.GroupByDimension,
-		graph.Index,
-	).Scan(&graph.ID, &graph.CreatedAt, &graph.UpdatedAt)
+		index,
+	).Scan(&graph.ID, &graph.Index, &graph.CreatedAt, &graph.UpdatedAt)
+	if isUniqueViolation(err, "") {
+		return ErrConflict
+	}
 	if err != nil {
 		return fmt.Errorf("failed to create top cost by dimension graph: %w", err)
 	}
@@ -70,6 +74,9 @@ func (r *topCostByDimensionGraphRepository) GetAll(ctx context.Context, customer
 		}
 		graphs = append(graphs, &graph)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to iterate top cost by dimension graphs: %w", err)
+	}
 	return graphs, nil
 }
 
@@ -80,7 +87,7 @@ func (r *topCostByDimensionGraphRepository) Delete(ctx context.Context, id int64
 		return fmt.Errorf("failed to delete top cost by dimension graph: %w", err)
 	}
 	if result.RowsAffected() == 0 {
-		return fmt.Errorf("top cost by dimension graph not found")
+		return ErrNotFound
 	}
 	return nil
 }
