@@ -23,11 +23,11 @@ func NewAggregationWatermarkRepository(db *pgxpool.Pool) AggregationWatermarkRep
 
 func (r *aggregationWatermarkRepository) Create(ctx context.Context, watermark *models.AggregationWatermark) error {
 	query := `
-		INSERT INTO llm_meter.aggregation_watermark (aggregation_name, customer_id, last_processed_event_timestamp)
+		INSERT INTO llm_meter.aggregation_watermark (aggregation_name, customer_id, last_processed_ingested_at)
 		VALUES ($1, $2, $3)
 		RETURNING id 
 	`
-	err := r.db.QueryRow(ctx, query, watermark.AggregationName, watermark.CustomerID, watermark.LastProcessedEventTimestamp).Scan(&watermark.ID)
+	err := r.db.QueryRow(ctx, query, watermark.AggregationName, watermark.CustomerID, watermark.LastProcessedIngestedAt).Scan(&watermark.ID)
 	if err != nil {
 		return fmt.Errorf("failed to create aggregation watermark: %w", err)
 	}
