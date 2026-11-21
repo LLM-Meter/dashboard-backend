@@ -14,6 +14,7 @@ type OverviewCard struct {
 	CustomerID       int64            `json:"customer_id"`
 	CardType         OverviewCardType `json:"card_type"`
 	CardName         string           `json:"card_name"`
+	ProviderName     *string          `json:"provider_name,omitempty"`
 	GroupByDimension *string          `json:"group_by_dimension,omitempty"`
 	Index            int              `json:"index"`
 	CreatedAt        time.Time        `json:"created_at"`

@@ -2,12 +2,14 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 
 	"github.com/LLM-Meter/dashboard-backend/dtos"
 	"github.com/LLM-Meter/dashboard-backend/middleware"
+	"github.com/LLM-Meter/dashboard-backend/repository"
 	"github.com/LLM-Meter/dashboard-backend/service"
 	"github.com/go-chi/chi/v5"
 )
@@ -196,7 +198,7 @@ func (h *DashboardHandler) CreateOverviewCard(w http.ResponseWriter, r *http.Req
 
 	resp, err := h.service.CreateOverviewCard(r.Context(), customerID, &req)
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		h.respondWithCreateError(w, r, err, "a card already exists at this position")
 		return
 	}
 	RespondWithCreated(w, resp)
@@ -237,7 +239,7 @@ func (h *DashboardHandler) CreateTimeseriesGraph(w http.ResponseWriter, r *http.
 
 	resp, err := h.service.CreateTimeseriesGraph(r.Context(), customerID, &req)
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		h.respondWithCreateError(w, r, err, "a graph already exists at this position")
 		return
 	}
 	RespondWithCreated(w, resp)
@@ -278,7 +280,7 @@ func (h *DashboardHandler) CreateTopCostByDimensionGraph(w http.ResponseWriter, 
 
 	resp, err := h.service.CreateTopCostByDimensionGraph(r.Context(), customerID, &req)
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		h.respondWithCreateError(w, r, err, "a graph already exists at this position")
 		return
 	}
 	RespondWithCreated(w, resp)
@@ -298,10 +300,14 @@ func (h *DashboardHandler) DeleteOverviewCard(w http.ResponseWriter, r *http.Req
 	}
 
 	if err := h.service.DeleteOverviewCard(r.Context(), customerID, id); err != nil {
-		RespondWithError(w, http.StatusNotFound, "Overview card not found")
+		if errors.Is(err, repository.ErrNotFound) {
+			RespondWithError(w, http.StatusNotFound, "Overview card not found")
+			return
+		}
+		RespondWithInternalError(w, r, err)
 		return
 	}
-	RespondWithSuccess(w, nil)
+	RespondWithNoContent(w)
 }
 
 func (h *DashboardHandler) DeleteTimeseriesGraph(w http.ResponseWriter, r *http.Request) {
@@ -318,10 +324,14 @@ func (h *DashboardHandler) DeleteTimeseriesGraph(w http.ResponseWriter, r *http.
 	}
 
 	if err := h.service.DeleteTimeseriesGraph(r.Context(), customerID, id); err != nil {
-		RespondWithError(w, http.StatusNotFound, "Timeseries graph not found")
+		if errors.Is(err, repository.ErrNotFound) {
+			RespondWithError(w, http.StatusNotFound, "Timeseries graph not found")
+			return
+		}
+		RespondWithInternalError(w, r, err)
 		return
 	}
-	RespondWithSuccess(w, nil)
+	RespondWithNoContent(w)
 }
 
 func (h *DashboardHandler) DeleteTopCostByDimensionGraph(w http.ResponseWriter, r *http.Request) {
@@ -338,10 +348,14 @@ func (h *DashboardHandler) DeleteTopCostByDimensionGraph(w http.ResponseWriter, 
 	}
 
 	if err := h.service.DeleteTopCostByDimensionGraph(r.Context(), customerID, id); err != nil {
-		RespondWithError(w, http.StatusNotFound, "Top cost by dimension graph not found")
+		if errors.Is(err, repository.ErrNotFound) {
+			RespondWithError(w, http.StatusNotFound, "Top cost by dimension graph not found")
+			return
+		}
+		RespondWithInternalError(w, r, err)
 		return
 	}
-	RespondWithSuccess(w, nil)
+	RespondWithNoContent(w)
 }
 
 func (h *DashboardHandler) GetUnpricedModels(w http.ResponseWriter, r *http.Request) {
@@ -363,4 +377,16 @@ func (h *DashboardHandler) GetUnpricedModels(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	RespondWithSuccess(w, resp)
+}
+
+func (h *DashboardHandler) respondWithCreateError(w http.ResponseWriter, r *http.Request, err error, conflictMessage string) {
+	var validationErrs service.ValidationErrors
+	switch {
+	case errors.As(err, &validationErrs):
+		RespondWithValidationErrors(w, toValidationErrors(validationErrs))
+	case errors.Is(err, repository.ErrConflict):
+		RespondWithError(w, http.StatusConflict, conflictMessage)
+	default:
+		RespondWithInternalError(w, r, err)
+	}
 }

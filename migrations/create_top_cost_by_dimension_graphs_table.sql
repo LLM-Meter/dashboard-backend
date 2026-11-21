@@ -1,6 +1,6 @@
 CREATE TABLE IF NOT EXISTS llm_meter.top_cost_by_dimension_graphs (
     id BIGSERIAL PRIMARY KEY,
-    customer_id BIGINT NOT NULL REFERENCES llm_meter.customers(id),
+    customer_id BIGINT NOT NULL REFERENCES llm_meter.customers(id) ON DELETE CASCADE,
     graph_name VARCHAR(255) NOT NULL,
     group_by_dimension VARCHAR(255) NOT NULL,
     index INTEGER NOT NULL,

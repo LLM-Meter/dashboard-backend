@@ -88,6 +88,10 @@ func RespondWithCreated(w http.ResponseWriter, data interface{}) {
 	})
 }
 
+func RespondWithNoContent(w http.ResponseWriter) {
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func RespondWithAccepted(w http.ResponseWriter, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)

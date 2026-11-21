@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -582,16 +583,71 @@ func (s *dashboardService) GetOverviewCards(ctx context.Context, customerID int6
 	return &response, nil
 }
 
+// ValidationErrors is returned when a request is well-formed but its fields are inconsistent.
+type ValidationErrors []FieldError
+
+func (e ValidationErrors) Error() string {
+	msgs := make([]string, len(e))
+	for i, fe := range e {
+		msgs[i] = fe.Field + ": " + fe.Message
+	}
+	return "validation failed: " + strings.Join(msgs, "; ")
+}
+
+func trimmedOrNil(s *string, lower bool) *string {
+	if s == nil {
+		return nil
+	}
+	v := strings.TrimSpace(*s)
+	if lower {
+		v = strings.ToLower(v)
+	}
+	if v == "" {
+		return nil
+	}
+	return &v
+}
+
+func validateOverviewCard(req *dtos.CreateOverviewCardRequest) (providerName, groupBy *string, err error) {
+	providerName = trimmedOrNil(req.ProviderName, true)
+	groupBy = trimmedOrNil(req.GroupByDimension, false)
+	var errs ValidationErrors
+	switch req.CardType {
+	case models.OverviewCardTypeProvider:
+		if providerName == nil {
+			errs = append(errs, FieldError{Field: "provider_name", Message: "provider_name is required for provider cards"})
+		}
+		if groupBy != nil {
+			errs = append(errs, FieldError{Field: "group_by_dimension", Message: "group_by_dimension must be empty for provider cards"})
+		}
+	case models.OverviewCardTypeDimension:
+		if groupBy == nil {
+			errs = append(errs, FieldError{Field: "group_by_dimension", Message: "group_by_dimension is required for dimension cards"})
+		}
+		if providerName != nil {
+			errs = append(errs, FieldError{Field: "provider_name", Message: "provider_name must be empty for dimension cards"})
+		}
+	}
+	if len(errs) > 0 {
+		return nil, nil, errs
+	}
+	return providerName, groupBy, nil
+}
+
 func (s *dashboardService) CreateOverviewCard(ctx context.Context, customerID int64, req *dtos.CreateOverviewCardRequest) (*dtos.CreateOverviewCardResponse, error) {
+	providerName, groupBy, err := validateOverviewCard(req)
+	if err != nil {
+		return nil, err
+	}
 	card := &models.OverviewCard{
 		CustomerID:       customerID,
 		CardType:         req.CardType,
 		CardName:         req.CardName,
-		GroupByDimension: req.GroupByDimension,
-		Index:            req.Index,
+		ProviderName:     providerName,
+		GroupByDimension: groupBy,
 	}
 
-	if err := s.overviewCardRepository.Create(ctx, card); err != nil {
+	if err := s.overviewCardRepository.Create(ctx, card, req.Index); err != nil {
 		return nil, fmt.Errorf("failed to create overview card: %w", err)
 	}
 
@@ -617,10 +673,9 @@ func (s *dashboardService) CreateTimeseriesGraph(ctx context.Context, customerID
 		CustomerID:       customerID,
 		GraphName:        req.GraphName,
 		GroupByDimension: req.GroupByDimension,
-		Index:            req.Index,
 	}
 
-	if err := s.timeseriesGraphRepository.Create(ctx, graph); err != nil {
+	if err := s.timeseriesGraphRepository.Create(ctx, graph, req.Index); err != nil {
 		return nil, fmt.Errorf("failed to create timeseries graph: %w", err)
 	}
 
@@ -646,10 +701,9 @@ func (s *dashboardService) CreateTopCostByDimensionGraph(ctx context.Context, cu
 		CustomerID:       customerID,
 		GraphName:        req.GraphName,
 		GroupByDimension: req.GroupByDimension,
-		Index:            req.Index,
 	}
 
-	if err := s.topCostByDimensionGraphRepository.Create(ctx, graph); err != nil {
+	if err := s.topCostByDimensionGraphRepository.Create(ctx, graph, req.Index); err != nil {
 		return nil, fmt.Errorf("failed to create top cost by dimension graph: %w", err)
 	}
 
