@@ -30,9 +30,6 @@ func (r *aggregationWatermarkRepository) GetCustomerIDs(ctx context.Context, agg
 	if err != nil {
 		return nil, fmt.Errorf("failed to get customer IDs: %w", err)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("failed to get customer IDs: %w", err)
-	}
 	defer rows.Close()
 
 	var customerIDs []int64
@@ -43,6 +40,9 @@ func (r *aggregationWatermarkRepository) GetCustomerIDs(ctx context.Context, agg
 			return nil, fmt.Errorf("failed to scan customer ID: %w", err)
 		}
 		customerIDs = append(customerIDs, customerID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to iterate customer IDs: %w", err)
 	}
 	return customerIDs, nil
 }
