@@ -26,7 +26,7 @@ type ErrorResponse struct {
 
 func ValidateStruct(s interface{}) []ValidationError {
 	var errors []ValidationError
-	
+
 	err := validate.Struct(s)
 	if err != nil {
 		for _, err := range err.(validator.ValidationErrors) {
@@ -36,7 +36,7 @@ func ValidateStruct(s interface{}) []ValidationError {
 			})
 		}
 	}
-	
+
 	return errors
 }
 
@@ -113,4 +113,3 @@ func getErrorMsg(fe validator.FieldError) string {
 		return fmt.Sprintf("%s is invalid", fe.Field())
 	}
 }
-

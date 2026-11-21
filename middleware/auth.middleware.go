@@ -58,4 +58,3 @@ func GetCustomerID(ctx context.Context) (int64, bool) {
 	customerID, ok := ctx.Value(CustomerIDKey).(int64)
 	return customerID, ok
 }
-

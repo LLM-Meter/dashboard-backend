@@ -13,20 +13,20 @@ type CostOverviewCardResponse interface {
 
 // CostOverviewProviderCardResponse is a provider card: costs by provider with model breakdown.
 type CostOverviewProviderCardResponse struct {
-	CardType            string                    `json:"card_type"` // "provider"
-	ProviderID          string                    `json:"provider_id"`
-	TotalCost           float64                   `json:"total_cost"`
-	DeltaFromLastPeriod float64                   `json:"delta_from_last_period"`
-	ModelBreakdown      []CostOverviewModelCost   `json:"model_breakdown"`
+	CardType            string                  `json:"card_type"` // "provider"
+	ProviderID          string                  `json:"provider_id"`
+	TotalCost           float64                 `json:"total_cost"`
+	DeltaFromLastPeriod float64                 `json:"delta_from_last_period"`
+	ModelBreakdown      []CostOverviewModelCost `json:"model_breakdown"`
 }
 
 func (CostOverviewProviderCardResponse) sealedCostOverviewCard() {}
 
 // CostOverviewDimensionCardResponse is a dimension card: costs by dimension value.
 type CostOverviewDimensionCardResponse struct {
-	CardType            string                      `json:"card_type"` // "dimension"
-	Dimension           string                      `json:"dimension"`
-	DimensionValueCosts []CostOverviewDimensionRow  `json:"dimension_value_costs"`
+	CardType            string                     `json:"card_type"` // "dimension"
+	Dimension           string                     `json:"dimension"`
+	DimensionValueCosts []CostOverviewDimensionRow `json:"dimension_value_costs"`
 }
 
 func (CostOverviewDimensionCardResponse) sealedCostOverviewCard() {}

@@ -25,7 +25,7 @@ func (cr *CustomerRouter) Routes() chi.Router {
 
 	r.Group(func(r chi.Router) {
 		r.Use(cr.authMiddleware.Authenticate)
-		
+
 		r.Get("/me", cr.handler.GetMe)
 		r.Put("/me", cr.handler.Update)
 		r.Post("/regenerate-key", cr.handler.RegenerateAPIKey)
@@ -33,4 +33,3 @@ func (cr *CustomerRouter) Routes() chi.Router {
 
 	return r
 }
-

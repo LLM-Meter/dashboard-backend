@@ -27,4 +27,3 @@ func (ur *UsageEventRouter) Routes() chi.Router {
 
 	return r
 }
-
