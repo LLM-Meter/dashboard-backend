@@ -7,8 +7,8 @@ type AICostTimeseriesByDimensionResponse struct {
 
 // CostTimeseriesByDimensionDay is one date with its dimension value costs.
 type CostTimeseriesByDimensionDay struct {
-	Date            string                `json:"date"`
-	DimensionValues []DimensionValueCost  `json:"dimension_values"`
+	Date            string               `json:"date"`
+	DimensionValues []DimensionValueCost `json:"dimension_values"`
 }
 
 // DimensionValueCost is one dimension value and its cost.

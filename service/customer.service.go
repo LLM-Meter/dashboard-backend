@@ -50,9 +50,9 @@ func (s *customerService) Register(ctx context.Context, customer *models.Custome
 	}
 
 	watermark := &models.AggregationWatermark{
-		AggregationName:             "daily_cost_aggregations",
-		CustomerID:                  customer.ID,
-		LastProcessedEventTimestamp: nil,
+		AggregationName:         "daily_cost_aggregations",
+		CustomerID:              customer.ID,
+		LastProcessedIngestedAt: nil,
 	}
 	err = s.aggregationWatermarkRepo.Create(ctx, watermark)
 	if err != nil {

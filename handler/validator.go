@@ -26,7 +26,7 @@ type ErrorResponse struct {
 
 func ValidateStruct(s interface{}) []ValidationError {
 	var errors []ValidationError
-	
+
 	err := validate.Struct(s)
 	if err != nil {
 		for _, err := range err.(validator.ValidationErrors) {
@@ -36,7 +36,7 @@ func ValidateStruct(s interface{}) []ValidationError {
 			})
 		}
 	}
-	
+
 	return errors
 }
 
@@ -86,6 +86,15 @@ func RespondWithCreated(w http.ResponseWriter, data interface{}) {
 	})
 }
 
+func RespondWithAccepted(w http.ResponseWriter, data interface{}) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"success": true,
+		"data":    data,
+	})
+}
+
 func getErrorMsg(fe validator.FieldError) string {
 	switch fe.Tag() {
 	case "required":
@@ -104,4 +113,3 @@ func getErrorMsg(fe validator.FieldError) string {
 		return fmt.Sprintf("%s is invalid", fe.Field())
 	}
 }
-

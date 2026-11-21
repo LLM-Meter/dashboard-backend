@@ -284,3 +284,55 @@ We use per-customer watermarks to achieve:
 - ✅ safe parallelism
 - ✅ deterministic retries
 - ✅ operational sanity at high volume
+
+---
+
+## v2: Ingestion-Time Watermark
+
+### Problem
+
+v1 stored `last_processed_event_timestamp` and selected events with `timestamp > watermark`.
+`timestamp` is set by the client (when the LLM call happened). With SDK buffering, retries, batch
+ingestion and clock skew, an event can arrive **after** the watermark has already moved past its
+`timestamp`. Such an event is never selected and is silently missing from every rollup.
+
+```
+08:00  event E3 happens (timestamp = 08:00), SDK buffers it
+08:05  job runs, processes events up to timestamp 08:04, watermark = 08:04
+08:06  SDK flushes E3 (timestamp 08:00 < watermark 08:04)
+08:10  job runs: WHERE timestamp > 08:04  → E3 skipped forever
+```
+
+### Design
+
+- `usage_events.ingested_at TIMESTAMPTZ NOT NULL DEFAULT NOW()` records when the server stored the row.
+  It is set by the column default (the inserting transaction's start time), never by the client.
+- The watermark column is `aggregation_watermark.last_processed_ingested_at`.
+- The worker selects:
+
+```sql
+ingested_at >  COALESCE(last_processed_ingested_at, '1970-01-01')
+AND ingested_at <= NOW() - INTERVAL '30 seconds'
+```
+
+  and advances the watermark to `MAX(ingested_at)` of the selected events.
+- Rollup rows are still keyed by the event's own UTC day: `(timestamp AT TIME ZONE 'UTC')::date`.
+  An event with last week's `timestamp` ingested today increments last week's daily row.
+
+### Why the 30-second lag
+
+`NOW()` in Postgres is the transaction start time, so a row's `ingested_at` can be slightly older
+than its commit time. Without a lag, the worker could advance the watermark past an `ingested_at`
+whose transaction had not committed yet; when it commits, its rows would be behind the watermark.
+Only processing rows older than 30 seconds leaves room for in-flight ingestion transactions
+(single inserts and 500-event batches finish well within that) to commit first.
+
+### Properties
+
+- Late events are always aggregated exactly once (the per-customer `FOR UPDATE` lock from v1 still
+  serializes jobs for a customer).
+- Rollups lag ingestion by at least 30 seconds plus one job interval.
+- `ingested_at` is not the partition key, so the selection uses the parent-level
+  `(customer_id, ingested_at)` index on every partition; fine at our retention.
+- Events with no user aggregators still roll up under the `provider` and `model` aggregators,
+  which the ingestion service always adds.

@@ -34,6 +34,7 @@ type ServerConfig struct {
 	Host            string
 	AllowedOrigins  []string
 	ShutdownTimeout int
+	AdminAPIKey     string // empty disables the admin API
 }
 
 type DatabaseConfig struct {
@@ -67,6 +68,7 @@ func loadConfig() *Config {
 			Host:            getEnv("SERVER_HOST", "0.0.0.0"),
 			AllowedOrigins:  []string{getEnv("ALLOWED_ORIGINS", "*")},
 			ShutdownTimeout: getEnvAsInt("SHUTDOWN_TIMEOUT", 30),
+			AdminAPIKey:     getEnv("ADMIN_API_KEY", ""),
 		},
 		Database: DatabaseConfig{
 			Host:            getEnv("DB_HOST", "localhost"),

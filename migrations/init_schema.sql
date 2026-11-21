@@ -47,31 +47,63 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_aggregators_name_customer_id ON llm_meter.a
 -- 3. USAGE EVENTS TABLE (Partitioned by timestamp)
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS llm_meter.usage_events (
-    id BIGSERIAL,
-    timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    model VARCHAR(255) NOT NULL,
-    provider_id VARCHAR(255),
-    customer_id BIGINT NOT NULL REFERENCES llm_meter.customers(id) ON DELETE CASCADE,
-    input_tokens BIGINT DEFAULT 0,
-    output_tokens BIGINT DEFAULT 0,
-    cost DECIMAL(20, 6) DEFAULT 0.0,
-    currency VARCHAR(10) DEFAULT 'USD',
-    aggregators JSONB,
+    id                    BIGSERIAL,
+    event_id              TEXT NOT NULL DEFAULT gen_random_uuid()::text,
+    timestamp             TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    ingested_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    model                 VARCHAR(255) NOT NULL,       -- raw model string as sent
+    priced_model          VARCHAR(255),                -- llm_model.model used for pricing, NULL if unpriced/client
+    provider_id           VARCHAR(255),                -- provider (column name kept to limit churn)
+    customer_id           BIGINT NOT NULL REFERENCES llm_meter.customers(id) ON DELETE CASCADE,
+    input_tokens          BIGINT NOT NULL DEFAULT 0,   -- UNCACHED input tokens only (billed at full input price)
+    cached_input_tokens   BIGINT NOT NULL DEFAULT 0,   -- cache reads
+    cache_write_tokens    BIGINT NOT NULL DEFAULT 0,   -- cache writes, 5-minute TTL (or unknown TTL)
+    cache_write_1h_tokens BIGINT NOT NULL DEFAULT 0,   -- cache writes, 1-hour TTL
+    output_tokens         BIGINT NOT NULL DEFAULT 0,   -- includes reasoning tokens
+    reasoning_tokens      BIGINT NOT NULL DEFAULT 0,   -- informational subset of output_tokens
+    service_tier          VARCHAR(20) NOT NULL DEFAULT 'standard',
+    cost                  DECIMAL(20, 6) NOT NULL DEFAULT 0.0,
+    cost_source           VARCHAR(20) NOT NULL DEFAULT 'computed',  -- computed | client | unpriced
+    currency              VARCHAR(10) NOT NULL DEFAULT 'USD',
+    aggregators           JSONB NOT NULL DEFAULT '{}'::jsonb,
     PRIMARY KEY (id, timestamp)
 ) PARTITION BY RANGE (timestamp);
 
+-- Defined on the parent so every existing and future partition gets them automatically
+-- (maintenance.service.go uses CREATE TABLE ... PARTITION OF, which inherits parent indexes).
+CREATE UNIQUE INDEX IF NOT EXISTS uk_usage_events_customer_event
+    ON llm_meter.usage_events (customer_id, event_id, timestamp);
+CREATE INDEX IF NOT EXISTS idx_usage_events_customer_ingested
+    ON llm_meter.usage_events (customer_id, ingested_at);
+CREATE INDEX IF NOT EXISTS idx_usage_events_unpriced
+    ON llm_meter.usage_events (customer_id, timestamp) WHERE cost_source = 'unpriced';
+
 -- ============================================================================
 -- 4. LLM MODELS TABLE (Pricing)
+-- Prices are versioned: a new price closes the open row (effective_to) and
+-- inserts a new one, so historical events keep the price valid at their timestamp.
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS llm_meter.llm_model (
-    provider TEXT NOT NULL,
-    model TEXT NOT NULL,
-    input_cost_per_1m NUMERIC NOT NULL,
-    output_cost_per_1m NUMERIC NOT NULL,
-    effective_from TIMESTAMPTZ NOT NULL,
-    effective_to TIMESTAMPTZ,
-    PRIMARY KEY (provider, model, effective_from)
+    provider                   TEXT NOT NULL,
+    model                      TEXT NOT NULL,
+    provider_display_name      TEXT,
+    model_display_name         TEXT,
+    input_cost_per_1m          NUMERIC(20, 6) NOT NULL,
+    output_cost_per_1m         NUMERIC(20, 6) NOT NULL,
+    cached_input_cost_per_1m   NUMERIC(20, 6),          -- NULL → falls back to input_cost_per_1m
+    cache_write_cost_per_1m    NUMERIC(20, 6),          -- NULL → falls back to input_cost_per_1m
+    cache_write_1h_cost_per_1m NUMERIC(20, 6),          -- NULL → falls back to cache_write_cost_per_1m, then input
+    batch_multiplier           NUMERIC(6, 4) NOT NULL DEFAULT 0.5,
+    effective_from             TIMESTAMPTZ NOT NULL,
+    effective_to               TIMESTAMPTZ,
+    created_at                 TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at                 TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (provider, model, effective_from),
+    CHECK (effective_to IS NULL OR effective_to > effective_from),
+    CHECK (batch_multiplier > 0 AND batch_multiplier <= 1)
 );
+CREATE UNIQUE INDEX IF NOT EXISTS uk_llm_model_open_version
+    ON llm_meter.llm_model (provider, model) WHERE effective_to IS NULL;
 
 -- ============================================================================
 -- 5. DAILY COST AGGREGATIONS TABLE (Partitioned by date)
@@ -85,6 +117,10 @@ CREATE TABLE IF NOT EXISTS llm_meter.daily_cost_aggregations (
     cost DECIMAL(20, 6) DEFAULT 0.0,
     output_tokens BIGINT DEFAULT 0,
     input_tokens BIGINT DEFAULT 0,
+    cached_input_tokens   BIGINT NOT NULL DEFAULT 0,
+    cache_write_tokens    BIGINT NOT NULL DEFAULT 0,   -- 5m + 1h combined
+    reasoning_tokens      BIGINT NOT NULL DEFAULT 0,
+    event_count           BIGINT NOT NULL DEFAULT 0,
     currency VARCHAR(10) DEFAULT 'USD',
     aggregator_id BIGINT REFERENCES llm_meter.aggregators(id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -99,7 +135,7 @@ CREATE TABLE IF NOT EXISTS llm_meter.aggregation_watermark (
     id BIGSERIAL,
     aggregation_name TEXT NOT NULL,
     customer_id BIGINT NOT NULL REFERENCES llm_meter.customers(id) ON DELETE CASCADE,
-    last_processed_event_timestamp TIMESTAMPTZ,
+    last_processed_ingested_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (aggregation_name, customer_id)
@@ -211,5 +247,11 @@ EXECUTE FUNCTION llm_meter.update_updated_at_column();
 DROP TRIGGER IF EXISTS update_aggregation_watermark_updated_at ON llm_meter.aggregation_watermark;
 CREATE TRIGGER update_aggregation_watermark_updated_at
 BEFORE UPDATE ON llm_meter.aggregation_watermark
+FOR EACH ROW
+EXECUTE FUNCTION llm_meter.update_updated_at_column();
+
+DROP TRIGGER IF EXISTS update_llm_model_updated_at ON llm_meter.llm_model;
+CREATE TRIGGER update_llm_model_updated_at
+BEFORE UPDATE ON llm_meter.llm_model
 FOR EACH ROW
 EXECUTE FUNCTION llm_meter.update_updated_at_column();

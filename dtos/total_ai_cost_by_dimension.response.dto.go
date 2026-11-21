@@ -8,5 +8,5 @@ type TotalAICostByDimensionResponse struct {
 // TotalCostByDimensionRow is one dimension value and its total cost.
 type TotalCostByDimensionRow struct {
 	DimensionValue string  `json:"dimension_value"`
-	TotalCost     float64 `json:"total_cost"`
+	TotalCost      float64 `json:"total_cost"`
 }

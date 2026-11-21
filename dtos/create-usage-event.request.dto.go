@@ -1,17 +1,27 @@
 package dtos
 
 import (
+	"encoding/json"
 	"time"
 )
 
+// CreateUsageEventRequest is validated by hand in service/usage_event_validation.go.
 type CreateUsageEventRequest struct {
-	Timestamp    time.Time             `json:"timestamp" validate:"required"`
-	Model        string                `json:"model" validate:"required"`
-	ProviderID   string                `json:"provider_id" validate:"required"`
-	InputTokens  int64                 `json:"input_tokens" validate:"required,gte=0"`
-	OutputTokens int64                 `json:"output_tokens" validate:"required,gte=0"`
-	Currency     string                `json:"currency"`
-	Aggregators  map[string]Aggregator `json:"aggregators" validate:"required"`
+	EventID     *string               `json:"event_id"`
+	Timestamp   *time.Time            `json:"timestamp"`
+	Provider    string                `json:"provider"`
+	ProviderID  string                `json:"provider_id"` // deprecated alias of Provider
+	Model       string                `json:"model"`
+	UsageFormat *string               `json:"usage_format"`
+	Usage       json.RawMessage       `json:"usage"`
+	ServiceTier *string               `json:"service_tier"`
+	Cost        *float64              `json:"cost"`
+	Aggregators map[string]Aggregator `json:"aggregators"`
+}
+
+// CreateUsageEventBatchRequest keeps events raw so one malformed event is rejected on its own.
+type CreateUsageEventBatchRequest struct {
+	Events []json.RawMessage `json:"events"`
 }
 
 type Aggregator struct {

@@ -2,8 +2,10 @@ package handler
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/LLM-Meter/dashboard-backend/dtos"
 	"github.com/LLM-Meter/dashboard-backend/middleware"
@@ -339,4 +341,46 @@ func (h *DashboardHandler) DeleteTopCostByDimensionGraph(w http.ResponseWriter, 
 		return
 	}
 	RespondWithSuccess(w, nil)
+}
+
+const maxUnpricedRangeDays = 366
+
+func (h *DashboardHandler) GetUnpricedModels(w http.ResponseWriter, r *http.Request) {
+	customerID, ok := middleware.GetCustomerID(r.Context())
+	if !ok {
+		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	startDate := r.URL.Query().Get("start_date")
+	endDate := r.URL.Query().Get("end_date")
+	var errs []ValidationError
+	start, err := time.Parse(time.DateOnly, startDate)
+	if err != nil {
+		errs = append(errs, ValidationError{Field: "start_date", Message: "start_date is required and must be YYYY-MM-DD"})
+	}
+	end, err := time.Parse(time.DateOnly, endDate)
+	if err != nil {
+		errs = append(errs, ValidationError{Field: "end_date", Message: "end_date is required and must be YYYY-MM-DD"})
+	}
+	if len(errs) == 0 {
+		switch days := int(end.Sub(start).Hours()/24) + 1; {
+		case end.Before(start):
+			errs = append(errs, ValidationError{Field: "end_date", Message: "end_date must be on or after start_date"})
+		case days > maxUnpricedRangeDays:
+			errs = append(errs, ValidationError{Field: "end_date", Message: "date range must be at most 366 days"})
+		}
+	}
+	if len(errs) > 0 {
+		RespondWithValidationErrors(w, errs)
+		return
+	}
+
+	resp, err := h.service.GetUnpricedModels(r.Context(), customerID, startDate, endDate)
+	if err != nil {
+		log.Printf("get unpriced models: %v", err)
+		RespondWithInternalError(w)
+		return
+	}
+	RespondWithSuccess(w, resp)
 }

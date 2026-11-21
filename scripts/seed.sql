@@ -51,15 +51,15 @@ BEGIN
         -- Claude Sonnet events
         INSERT INTO llm_meter.usage_events (timestamp, model, provider_id, customer_id, input_tokens, output_tokens, cost, currency, aggregators)
         VALUES
-        (event_timestamp - INTERVAL '9 hours', 'claude-3-sonnet-20240229', 'anthropic', acme_id, 80000, 40000, 0.84, 'USD', 
+        (event_timestamp - INTERVAL '9 hours', 'claude-sonnet-4-5', 'anthropic', acme_id, 80000, 40000, 0.84, 'USD', 
          '{"environment": "production", "team": "backend", "service": "chatbot"}'),
-        (event_timestamp - INTERVAL '7 hours', 'claude-3-sonnet-20240229', 'anthropic', acme_id, 120000, 60000, 1.26, 'USD', 
+        (event_timestamp - INTERVAL '7 hours', 'claude-sonnet-4-5', 'anthropic', acme_id, 120000, 60000, 1.26, 'USD', 
          '{"environment": "development", "team": "research", "service": "experiments"}');
 
         -- Gemini events
         INSERT INTO llm_meter.usage_events (timestamp, model, provider_id, customer_id, input_tokens, output_tokens, cost, currency, aggregators)
         VALUES
-        (event_timestamp - INTERVAL '5 hours', 'gemini-1.5-flash', 'google', acme_id, 200000, 100000, 0.175, 'USD', 
+        (event_timestamp - INTERVAL '5 hours', 'gemini-2.5-flash', 'google', acme_id, 200000, 100000, 0.175, 'USD', 
          '{"environment": "production", "team": "analytics", "service": "insights"}');
     END LOOP;
 
@@ -69,11 +69,11 @@ BEGIN
         
         INSERT INTO llm_meter.usage_events (timestamp, model, provider_id, customer_id, input_tokens, output_tokens, cost, currency, aggregators)
         VALUES
-        (event_timestamp - INTERVAL '12 hours', 'gpt-4-turbo', 'openai', techstart_id, 40000, 20000, 1.0, 'USD', 
+        (event_timestamp - INTERVAL '12 hours', 'gpt-4.1', 'openai', techstart_id, 40000, 20000, 1.0, 'USD', 
          '{"environment": "production", "region": "us-east", "app": "mobile"}'),
-        (event_timestamp - INTERVAL '10 hours', 'claude-3-haiku-20240307', 'anthropic', techstart_id, 150000, 75000, 0.131, 'USD', 
+        (event_timestamp - INTERVAL '10 hours', 'claude-haiku-4-5', 'anthropic', techstart_id, 150000, 75000, 0.131, 'USD', 
          '{"environment": "qa", "region": "us-west", "app": "web"}'),
-        (event_timestamp - INTERVAL '8 hours', 'gpt-3.5-turbo', 'openai', techstart_id, 300000, 150000, 0.375, 'USD', 
+        (event_timestamp - INTERVAL '8 hours', 'gpt-4o-mini', 'openai', techstart_id, 300000, 150000, 0.375, 'USD', 
          '{"environment": "production", "region": "eu-west", "app": "api"}');
     END LOOP;
 
@@ -83,9 +83,9 @@ BEGIN
         
         INSERT INTO llm_meter.usage_events (timestamp, model, provider_id, customer_id, input_tokens, output_tokens, cost, currency, aggregators)
         VALUES
-        (event_timestamp - INTERVAL '14 hours', 'claude-3-opus-20240229', 'anthropic', global_id, 30000, 15000, 1.575, 'USD', 
+        (event_timestamp - INTERVAL '14 hours', 'claude-opus-4-1', 'anthropic', global_id, 30000, 15000, 1.575, 'USD', 
          '{"environment": "production", "department": "research", "project": "alpha"}'),
-        (event_timestamp - INTERVAL '11 hours', 'gemini-pro', 'google', global_id, 250000, 125000, 0.078, 'USD', 
+        (event_timestamp - INTERVAL '11 hours', 'gemini-2.5-pro', 'google', global_id, 250000, 125000, 0.078, 'USD', 
          '{"environment": "production", "department": "engineering", "project": "beta"}'),
         (event_timestamp - INTERVAL '9 hours', 'gpt-4o', 'openai', global_id, 60000, 30000, 0.75, 'USD', 
          '{"environment": "production", "department": "marketing", "project": "campaigns"}');

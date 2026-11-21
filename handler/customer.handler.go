@@ -182,4 +182,3 @@ func (h *CustomerHandler) Update(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]string{"message": "Customer updated successfully"})
 }
-

@@ -23,7 +23,7 @@ func (ur *UsageEventRouter) Routes() chi.Router {
 	r.Use(ur.authMiddleware.Authenticate)
 
 	r.Post("/", ur.handler.CreateEvent)
+	r.Post("/batch", ur.handler.CreateEventsBatch)
 
 	return r
 }
-
