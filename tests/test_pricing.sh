@@ -68,8 +68,8 @@ RUN=$(date +%s)
 step "1. Register a customer"
 request POST "$API/customers/register" "{\"name\": \"Pricing Test $RUN\", \"email\": \"pricing-$RUN@example.com\"}"
 expect "register status" "$STATUS" "201"
-API_KEY=$(echo "$BODY" | jq -r '.api_key')
-CUSTOMER_ID=$(echo "$BODY" | jq -r '.customer.id')
+API_KEY=$(echo "$BODY" | jq -r '.data.api_key')
+CUSTOMER_ID=$(echo "$BODY" | jq -r '.data.customer.id')
 AUTH=(-H "Authorization: Bearer $API_KEY")
 echo "customer_id=$CUSTOMER_ID"
 
@@ -214,7 +214,7 @@ else
   expect "patch unknown model → 404" "$STATUS" "404"
 
   step "10. Provider card does not double gpt-4o after a second price version"
-  request GET "$API/dashboard/cost-overview" "{
+  request POST "$API/dashboard/cost-overview" "{
     \"start_date\": \"$TODAY\", \"end_date\": \"$TODAY\",
     \"cards\": [ { \"card_type\": \"provider\", \"provider_name\": \"openai\" } ]
   }" "${AUTH[@]}"
