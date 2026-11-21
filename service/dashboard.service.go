@@ -22,10 +22,13 @@ type DashboardService interface {
 	GetAggregators(ctx context.Context, customerID int64) (*dtos.GetAggregatorsResponse, error)
 	GetOverviewCards(ctx context.Context, customerID int64) (*dtos.GetOverviewCardsResponse, error)
 	CreateOverviewCard(ctx context.Context, customerID int64, req *dtos.CreateOverviewCardRequest) (*dtos.CreateOverviewCardResponse, error)
+	DeleteOverviewCard(ctx context.Context, customerID int64, id int64) error
 	GetTimeseriesGraphs(ctx context.Context, customerID int64) (*dtos.GetTimeseriesGraphsResponse, error)
 	CreateTimeseriesGraph(ctx context.Context, customerID int64, req *dtos.CreateTimeseriesGraphRequest) (*dtos.CreateTimeseriesGraphResponse, error)
+	DeleteTimeseriesGraph(ctx context.Context, customerID int64, id int64) error
 	GetTopCostByDimensionGraphs(ctx context.Context, customerID int64) (*dtos.GetTopCostByDimensionGraphsResponse, error)
 	CreateTopCostByDimensionGraph(ctx context.Context, customerID int64, req *dtos.CreateTopCostByDimensionGraphRequest) (*dtos.CreateTopCostByDimensionGraphResponse, error)
+	DeleteTopCostByDimensionGraph(ctx context.Context, customerID int64, id int64) error
 }
 
 type dashboardService struct {
@@ -684,4 +687,16 @@ func (s *dashboardService) CreateTopCostByDimensionGraph(ctx context.Context, cu
 	}
 
 	return &dtos.CreateTopCostByDimensionGraphResponse{TopCostByDimensionGraph: *graph}, nil
+}
+
+func (s *dashboardService) DeleteOverviewCard(ctx context.Context, customerID int64, id int64) error {
+	return s.overviewCardRepository.Delete(ctx, id, customerID)
+}
+
+func (s *dashboardService) DeleteTimeseriesGraph(ctx context.Context, customerID int64, id int64) error {
+	return s.timeseriesGraphRepository.Delete(ctx, id, customerID)
+}
+
+func (s *dashboardService) DeleteTopCostByDimensionGraph(ctx context.Context, customerID int64, id int64) error {
+	return s.topCostByDimensionGraphRepository.Delete(ctx, id, customerID)
 }

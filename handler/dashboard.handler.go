@@ -3,10 +3,12 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 
 	"github.com/LLM-Meter/dashboard-backend/dtos"
 	"github.com/LLM-Meter/dashboard-backend/middleware"
 	"github.com/LLM-Meter/dashboard-backend/service"
+	"github.com/go-chi/chi/v5"
 )
 
 type DashboardHandler struct {
@@ -277,4 +279,64 @@ func (h *DashboardHandler) CreateTopCostByDimensionGraph(w http.ResponseWriter, 
 		return
 	}
 	RespondWithCreated(w, resp)
+}
+
+func (h *DashboardHandler) DeleteOverviewCard(w http.ResponseWriter, r *http.Request) {
+	customerID, ok := middleware.GetCustomerID(r.Context())
+	if !ok {
+		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil {
+		RespondWithError(w, http.StatusBadRequest, "Invalid ID")
+		return
+	}
+
+	if err := h.service.DeleteOverviewCard(r.Context(), customerID, id); err != nil {
+		RespondWithError(w, http.StatusNotFound, "Overview card not found")
+		return
+	}
+	RespondWithSuccess(w, nil)
+}
+
+func (h *DashboardHandler) DeleteTimeseriesGraph(w http.ResponseWriter, r *http.Request) {
+	customerID, ok := middleware.GetCustomerID(r.Context())
+	if !ok {
+		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil {
+		RespondWithError(w, http.StatusBadRequest, "Invalid ID")
+		return
+	}
+
+	if err := h.service.DeleteTimeseriesGraph(r.Context(), customerID, id); err != nil {
+		RespondWithError(w, http.StatusNotFound, "Timeseries graph not found")
+		return
+	}
+	RespondWithSuccess(w, nil)
+}
+
+func (h *DashboardHandler) DeleteTopCostByDimensionGraph(w http.ResponseWriter, r *http.Request) {
+	customerID, ok := middleware.GetCustomerID(r.Context())
+	if !ok {
+		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil {
+		RespondWithError(w, http.StatusBadRequest, "Invalid ID")
+		return
+	}
+
+	if err := h.service.DeleteTopCostByDimensionGraph(r.Context(), customerID, id); err != nil {
+		RespondWithError(w, http.StatusNotFound, "Top cost by dimension graph not found")
+		return
+	}
+	RespondWithSuccess(w, nil)
 }

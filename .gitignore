@@ -31,6 +31,9 @@ Thumbs.db
 .env.local
 .env.*.local
 
+# Planning docs (local only)
+requirements/
+
 # Air live reload
 tmp/
 .air.toml.bak

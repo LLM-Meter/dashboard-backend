@@ -30,10 +30,13 @@ func (dr *DashboardRouter) Routes() chi.Router {
 	r.Get("/aggregators", dr.handler.GetAggregators)
 	r.Get("/overview-cards", dr.handler.GetOverviewCards)
 	r.Post("/overview-cards", dr.handler.CreateOverviewCard)
+	r.Delete("/overview-cards/{id}", dr.handler.DeleteOverviewCard)
 	r.Get("/timeseries-graphs", dr.handler.GetTimeseriesGraphs)
 	r.Post("/timeseries-graphs", dr.handler.CreateTimeseriesGraph)
+	r.Delete("/timeseries-graphs/{id}", dr.handler.DeleteTimeseriesGraph)
 	r.Get("/top-cost-by-dimension-graphs", dr.handler.GetTopCostByDimensionGraphs)
 	r.Post("/top-cost-by-dimension-graphs", dr.handler.CreateTopCostByDimensionGraph)
+	r.Delete("/top-cost-by-dimension-graphs/{id}", dr.handler.DeleteTopCostByDimensionGraph)
 
 	return r
 }

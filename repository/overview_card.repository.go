@@ -11,6 +11,7 @@ import (
 type OverviewCardRepository interface {
 	Create(ctx context.Context, card *models.OverviewCard) error
 	GetAll(ctx context.Context, customerID int64) ([]*models.OverviewCard, error)
+	Delete(ctx context.Context, id int64, customerID int64) error
 }
 
 type overviewCardRepository struct {
@@ -72,4 +73,16 @@ func (r *overviewCardRepository) GetAll(ctx context.Context, customerID int64) (
 		cards = append(cards, &card)
 	}
 	return cards, nil
+}
+
+func (r *overviewCardRepository) Delete(ctx context.Context, id int64, customerID int64) error {
+	query := `DELETE FROM llm_meter.overview_cards WHERE id = $1 AND customer_id = $2`
+	result, err := r.db.Exec(ctx, query, id, customerID)
+	if err != nil {
+		return fmt.Errorf("failed to delete overview card: %w", err)
+	}
+	if result.RowsAffected() == 0 {
+		return fmt.Errorf("overview card not found")
+	}
+	return nil
 }

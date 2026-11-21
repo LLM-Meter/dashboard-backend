@@ -11,6 +11,7 @@ import (
 type TimeseriesGraphRepository interface {
 	Create(ctx context.Context, graph *models.TimeseriesGraph) error
 	GetAll(ctx context.Context, customerID int64) ([]*models.TimeseriesGraph, error)
+	Delete(ctx context.Context, id int64, customerID int64) error
 }
 
 type timeseriesGraphRepository struct {
@@ -70,4 +71,16 @@ func (r *timeseriesGraphRepository) GetAll(ctx context.Context, customerID int64
 		graphs = append(graphs, &graph)
 	}
 	return graphs, nil
+}
+
+func (r *timeseriesGraphRepository) Delete(ctx context.Context, id int64, customerID int64) error {
+	query := `DELETE FROM llm_meter.timeseries_graphs WHERE id = $1 AND customer_id = $2`
+	result, err := r.db.Exec(ctx, query, id, customerID)
+	if err != nil {
+		return fmt.Errorf("failed to delete timeseries graph: %w", err)
+	}
+	if result.RowsAffected() == 0 {
+		return fmt.Errorf("timeseries graph not found")
+	}
+	return nil
 }
