@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -51,8 +50,7 @@ func (h *AdminHandler) ListLLMModels(w http.ResponseWriter, r *http.Request) {
 		rows, err = h.llmModelRepo.ListCurrent(r.Context())
 	}
 	if err != nil {
-		log.Printf("admin list llm models: %v", err)
-		RespondWithInternalError(w)
+		RespondWithInternalError(w, r, err)
 		return
 	}
 
@@ -111,8 +109,7 @@ func (h *AdminHandler) CreateLLMModelVersion(w http.ResponseWriter, r *http.Requ
 			RespondWithError(w, http.StatusConflict, err.Error())
 			return
 		}
-		log.Printf("admin create llm model version: %v", err)
-		RespondWithInternalError(w)
+		RespondWithInternalError(w, r, err)
 		return
 	}
 
@@ -162,8 +159,7 @@ func (h *AdminHandler) PatchLLMModel(w http.ResponseWriter, r *http.Request) {
 			RespondWithError(w, http.StatusNotFound, "No current price version for this provider and model")
 			return
 		}
-		log.Printf("admin patch llm model: %v", err)
-		RespondWithInternalError(w)
+		RespondWithInternalError(w, r, err)
 		return
 	}
 

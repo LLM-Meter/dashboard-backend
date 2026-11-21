@@ -2,7 +2,6 @@ package handler
 
 import (
 	"encoding/json"
-	"log"
 	"net/http"
 	"strconv"
 	"time"
@@ -46,7 +45,7 @@ func (h *DashboardHandler) GetCostOverview(w http.ResponseWriter, r *http.Reques
 
 	resp, err := h.service.GetCostOverview(r.Context(), customerID, &req)
 	if err != nil {
-		RespondWithInternalError(w)
+		RespondWithInternalError(w, r, err)
 		return
 	}
 	RespondWithSuccess(w, resp)
@@ -72,7 +71,7 @@ func (h *DashboardHandler) GetTotalCostTimeseries(w http.ResponseWriter, r *http
 
 	resp, err := h.service.GetTotalCostTimeseries(r.Context(), customerID, &req)
 	if err != nil {
-		RespondWithInternalError(w)
+		RespondWithInternalError(w, r, err)
 		return
 	}
 	RespondWithSuccess(w, resp)
@@ -98,7 +97,7 @@ func (h *DashboardHandler) GetAICostTimeseriesByDimension(w http.ResponseWriter,
 
 	resp, err := h.service.GetAICostTimeseriesByDimension(r.Context(), customerID, &req)
 	if err != nil {
-		RespondWithInternalError(w)
+		RespondWithInternalError(w, r, err)
 		return
 	}
 	RespondWithSuccess(w, resp)
@@ -124,7 +123,7 @@ func (h *DashboardHandler) GetTotalAICostByDimension(w http.ResponseWriter, r *h
 
 	resp, err := h.service.GetTotalAICostByDimension(r.Context(), customerID, &req)
 	if err != nil {
-		RespondWithInternalError(w)
+		RespondWithInternalError(w, r, err)
 		return
 	}
 	RespondWithSuccess(w, resp)
@@ -139,7 +138,7 @@ func (h *DashboardHandler) GetLLMModels(w http.ResponseWriter, r *http.Request) 
 
 	resp, err := h.service.GetLLMModels(r.Context(), customerID)
 	if err != nil {
-		RespondWithInternalError(w)
+		RespondWithInternalError(w, r, err)
 		return
 	}
 	RespondWithSuccess(w, resp)
@@ -154,7 +153,7 @@ func (h *DashboardHandler) GetAggregators(w http.ResponseWriter, r *http.Request
 
 	resp, err := h.service.GetAggregators(r.Context(), customerID)
 	if err != nil {
-		RespondWithInternalError(w)
+		RespondWithInternalError(w, r, err)
 		return
 	}
 	RespondWithSuccess(w, resp)
@@ -169,7 +168,7 @@ func (h *DashboardHandler) GetOverviewCards(w http.ResponseWriter, r *http.Reque
 
 	resp, err := h.service.GetOverviewCards(r.Context(), customerID)
 	if err != nil {
-		RespondWithInternalError(w)
+		RespondWithInternalError(w, r, err)
 		return
 	}
 	RespondWithSuccess(w, resp)
@@ -195,7 +194,7 @@ func (h *DashboardHandler) CreateOverviewCard(w http.ResponseWriter, r *http.Req
 
 	resp, err := h.service.CreateOverviewCard(r.Context(), customerID, &req)
 	if err != nil {
-		RespondWithInternalError(w)
+		RespondWithInternalError(w, r, err)
 		return
 	}
 	RespondWithCreated(w, resp)
@@ -210,7 +209,7 @@ func (h *DashboardHandler) GetTimeseriesGraphs(w http.ResponseWriter, r *http.Re
 
 	resp, err := h.service.GetTimeseriesGraphs(r.Context(), customerID)
 	if err != nil {
-		RespondWithInternalError(w)
+		RespondWithInternalError(w, r, err)
 		return
 	}
 	RespondWithSuccess(w, resp)
@@ -236,7 +235,7 @@ func (h *DashboardHandler) CreateTimeseriesGraph(w http.ResponseWriter, r *http.
 
 	resp, err := h.service.CreateTimeseriesGraph(r.Context(), customerID, &req)
 	if err != nil {
-		RespondWithInternalError(w)
+		RespondWithInternalError(w, r, err)
 		return
 	}
 	RespondWithCreated(w, resp)
@@ -251,7 +250,7 @@ func (h *DashboardHandler) GetTopCostByDimensionGraphs(w http.ResponseWriter, r 
 
 	resp, err := h.service.GetTopCostByDimensionGraphs(r.Context(), customerID)
 	if err != nil {
-		RespondWithInternalError(w)
+		RespondWithInternalError(w, r, err)
 		return
 	}
 	RespondWithSuccess(w, resp)
@@ -277,7 +276,7 @@ func (h *DashboardHandler) CreateTopCostByDimensionGraph(w http.ResponseWriter, 
 
 	resp, err := h.service.CreateTopCostByDimensionGraph(r.Context(), customerID, &req)
 	if err != nil {
-		RespondWithInternalError(w)
+		RespondWithInternalError(w, r, err)
 		return
 	}
 	RespondWithCreated(w, resp)
@@ -378,8 +377,7 @@ func (h *DashboardHandler) GetUnpricedModels(w http.ResponseWriter, r *http.Requ
 
 	resp, err := h.service.GetUnpricedModels(r.Context(), customerID, startDate, endDate)
 	if err != nil {
-		log.Printf("get unpriced models: %v", err)
-		RespondWithInternalError(w)
+		RespondWithInternalError(w, r, err)
 		return
 	}
 	RespondWithSuccess(w, resp)
