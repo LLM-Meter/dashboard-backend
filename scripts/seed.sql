@@ -1,98 +1,94 @@
 -- ============================================================================
--- Seed Data for LLM Meter Dashboard
+-- Dev seed data: one demo customer with 30 days of usage events.
+-- Runs after init-db.sh (schema + llm_model prices).
+-- Dev only API key: llm_demo_key_0001
+--
+-- daily_cost_aggregations is left empty on purpose: the aggregation job fills it
+-- within ~1-2 minutes of the app starting.
 -- ============================================================================
 
--- Insert test customers with bcrypt hashed API keys
--- API keys: llm_acme_key_001, llm_techstart_key_002, llm_global_key_003
-INSERT INTO llm_meter.customers (name, email, phone, address, city, state, zip, country, api_key_hash, is_active) VALUES
-('Acme Corporation', 'admin@acme.com', '555-0100', '123 Tech Street', 'San Francisco', 'CA', '94105', 'USA', '$2a$10$YourHashedKeyHere1', true),
-('TechStart Inc', 'contact@techstart.io', '555-0101', '456 Innovation Ave', 'Austin', 'TX', '78701', 'USA', '$2a$10$YourHashedKeyHere2', true),
-('Global Dynamics', 'info@globaldynamics.com', '555-0102', '789 Business Blvd', 'New York', 'NY', '10001', 'USA', '$2a$10$YourHashedKeyHere3', true)
-ON CONFLICT (email) DO NOTHING;
+SELECT setseed(0.42);
 
--- Get customer IDs (they will be auto-generated)
-DO $$
-DECLARE
-    acme_id BIGINT;
-    techstart_id BIGINT;
-    global_id BIGINT;
-    event_timestamp TIMESTAMPTZ;
-    i INT;
-BEGIN
-    -- Get customer IDs
-    SELECT id INTO acme_id FROM llm_meter.customers WHERE email = 'admin@acme.com';
-    SELECT id INTO techstart_id FROM llm_meter.customers WHERE email = 'contact@techstart.io';
-    SELECT id INTO global_id FROM llm_meter.customers WHERE email = 'info@globaldynamics.com';
+INSERT INTO llm_meter.customers (name, email, api_key_hash, is_active)
+VALUES ('Demo Co', 'demo@llm-meter.dev', encode(sha256('llm_demo_key_0001'::bytea), 'hex'), true);
 
-    -- Insert aggregators
-    INSERT INTO llm_meter.aggregators (name, customer_id) VALUES
-    ('production', acme_id),
-    ('staging', acme_id),
-    ('development', acme_id),
-    ('production', techstart_id),
-    ('qa', techstart_id),
-    ('production', global_id)
-    ON CONFLICT DO NOTHING;
+INSERT INTO llm_meter.aggregation_watermark (aggregation_name, customer_id, last_processed_ingested_at)
+SELECT 'daily_cost_aggregations', id, NULL
+FROM llm_meter.customers
+WHERE email = 'demo@llm-meter.dev';
 
-    -- Insert usage events for Acme Corp (last 7 days)
-    FOR i IN 0..6 LOOP
-        event_timestamp := NOW() - (i || ' days')::INTERVAL;
-        
-        -- GPT-4o events
-        INSERT INTO llm_meter.usage_events (timestamp, model, provider_id, customer_id, input_tokens, output_tokens, cost, currency, aggregators)
-        VALUES
-        (event_timestamp - INTERVAL '10 hours', 'gpt-4o', 'openai', acme_id, 50000, 25000, 0.625, 'USD', 
-         '{"environment": "production", "team": "backend", "service": "api"}'),
-        (event_timestamp - INTERVAL '8 hours', 'gpt-4o', 'openai', acme_id, 75000, 30000, 0.825, 'USD', 
-         '{"environment": "staging", "team": "frontend", "service": "web"}'),
-        (event_timestamp - INTERVAL '6 hours', 'gpt-4o', 'openai', acme_id, 100000, 50000, 1.25, 'USD', 
-         '{"environment": "production", "team": "ml", "service": "recommendations"}');
+INSERT INTO llm_meter.aggregators (name, display_name, type, customer_id, metric_type)
+SELECT a.name, a.display_name, a.type, c.id, a.metric_type
+FROM llm_meter.customers c
+CROSS JOIN (VALUES
+    ('feature',     'Feature',     'metric',   NULL),
+    ('customer',    'Customer',    'metric',   'customer'),
+    ('environment', 'Environment', 'metric',   NULL),
+    ('model',       'Model',       'model',    'model'),
+    ('provider',    'Provider',    'provider', 'provider')
+) AS a(name, display_name, type, metric_type)
+WHERE c.email = 'demo@llm-meter.dev';
 
-        -- Claude Sonnet events
-        INSERT INTO llm_meter.usage_events (timestamp, model, provider_id, customer_id, input_tokens, output_tokens, cost, currency, aggregators)
-        VALUES
-        (event_timestamp - INTERVAL '9 hours', 'claude-sonnet-4-5', 'anthropic', acme_id, 80000, 40000, 0.84, 'USD', 
-         '{"environment": "production", "team": "backend", "service": "chatbot"}'),
-        (event_timestamp - INTERVAL '7 hours', 'claude-sonnet-4-5', 'anthropic', acme_id, 120000, 60000, 1.26, 'USD', 
-         '{"environment": "development", "team": "research", "service": "experiments"}');
-
-        -- Gemini events
-        INSERT INTO llm_meter.usage_events (timestamp, model, provider_id, customer_id, input_tokens, output_tokens, cost, currency, aggregators)
-        VALUES
-        (event_timestamp - INTERVAL '5 hours', 'gemini-2.5-flash', 'google', acme_id, 200000, 100000, 0.175, 'USD', 
-         '{"environment": "production", "team": "analytics", "service": "insights"}');
-    END LOOP;
-
-    -- Insert usage events for TechStart (last 3 days)
-    FOR i IN 0..2 LOOP
-        event_timestamp := NOW() - (i || ' days')::INTERVAL;
-        
-        INSERT INTO llm_meter.usage_events (timestamp, model, provider_id, customer_id, input_tokens, output_tokens, cost, currency, aggregators)
-        VALUES
-        (event_timestamp - INTERVAL '12 hours', 'gpt-4.1', 'openai', techstart_id, 40000, 20000, 1.0, 'USD', 
-         '{"environment": "production", "region": "us-east", "app": "mobile"}'),
-        (event_timestamp - INTERVAL '10 hours', 'claude-haiku-4-5', 'anthropic', techstart_id, 150000, 75000, 0.131, 'USD', 
-         '{"environment": "qa", "region": "us-west", "app": "web"}'),
-        (event_timestamp - INTERVAL '8 hours', 'gpt-4o-mini', 'openai', techstart_id, 300000, 150000, 0.375, 'USD', 
-         '{"environment": "production", "region": "eu-west", "app": "api"}');
-    END LOOP;
-
-    -- Insert usage events for Global Dynamics (last 2 days)
-    FOR i IN 0..1 LOOP
-        event_timestamp := NOW() - (i || ' days')::INTERVAL;
-        
-        INSERT INTO llm_meter.usage_events (timestamp, model, provider_id, customer_id, input_tokens, output_tokens, cost, currency, aggregators)
-        VALUES
-        (event_timestamp - INTERVAL '14 hours', 'claude-opus-4-1', 'anthropic', global_id, 30000, 15000, 1.575, 'USD', 
-         '{"environment": "production", "department": "research", "project": "alpha"}'),
-        (event_timestamp - INTERVAL '11 hours', 'gemini-2.5-pro', 'google', global_id, 250000, 125000, 0.078, 'USD', 
-         '{"environment": "production", "department": "engineering", "project": "beta"}'),
-        (event_timestamp - INTERVAL '9 hours', 'gpt-4o', 'openai', global_id, 60000, 30000, 0.75, 'USD', 
-         '{"environment": "production", "department": "marketing", "project": "campaigns"}');
-    END LOOP;
-
-    RAISE NOTICE 'Seeded % usage events for % customers', 
-        (SELECT COUNT(*) FROM llm_meter.usage_events), 
-        (SELECT COUNT(*) FROM llm_meter.customers);
-END $$;
-
+-- 40 events per UTC day for the last 30 days (today included, never in the future).
+-- Costs use the standard-tier formula with the price version valid at each event's timestamp.
+WITH draws AS MATERIALIZED (
+    SELECT
+        row_number() OVER (ORDER BY d.days_ago DESC, i.n) AS seq,
+        day_start + random() * LEAST(interval '1 day', now() - day_start) AS ts,
+        1 + floor(random() * 4)::int AS pair_idx,
+        (ARRAY['chat', 'search', 'summarize', 'agent'])[1 + floor(random() * 4)::int] AS feature,
+        (ARRAY['acme', 'globex', 'initech', 'umbrella', 'hooli'])[1 + floor(random() * 5)::int] AS customer,
+        CASE WHEN random() < 0.8 THEN 'production' ELSE 'staging' END AS environment,
+        500 + floor(random() * 7501)::bigint AS input_tokens,
+        CASE WHEN random() < 0.3 THEN 0 ELSE floor(random() * 6001)::bigint END AS cached_input_tokens,
+        100 + floor(random() * 1401)::bigint AS output_tokens
+    FROM generate_series(0, 29) AS d(days_ago)
+    CROSS JOIN LATERAL (
+        SELECT ((now() AT TIME ZONE 'UTC')::date - d.days_ago)::timestamp AT TIME ZONE 'UTC' AS day_start
+    ) AS ds
+    CROSS JOIN generate_series(1, 40) AS i(n)
+),
+events AS (
+    SELECT
+        draws.*,
+        (ARRAY['openai', 'openai', 'anthropic', 'google'])[pair_idx] AS provider,
+        (ARRAY['gpt-4o', 'gpt-4o-mini', 'claude-sonnet-4-5', 'gemini-2.5-flash'])[pair_idx] AS model
+    FROM draws
+)
+INSERT INTO llm_meter.usage_events (
+    event_id, timestamp, model, priced_model, provider_id, customer_id,
+    input_tokens, cached_input_tokens, output_tokens, service_tier,
+    cost, cost_source, currency, aggregators
+)
+SELECT
+    'seed_' || e.seq,
+    e.ts,
+    e.model,
+    m.model,
+    e.provider,
+    c.id,
+    e.input_tokens,
+    e.cached_input_tokens,
+    e.output_tokens,
+    'standard',
+    ROUND((e.input_tokens * m.input_cost_per_1m
+         + e.cached_input_tokens * COALESCE(m.cached_input_cost_per_1m, m.input_cost_per_1m)
+         + e.output_tokens * m.output_cost_per_1m) / 1000000, 6),
+    'computed',
+    'USD',
+    jsonb_build_object(
+        'feature', e.feature,
+        'customer', e.customer,
+        'environment', e.environment,
+        'model', m.model,
+        'provider', e.provider
+    )
+FROM events e
+JOIN llm_meter.llm_model m
+  ON m.provider = e.provider
+ AND m.model = e.model
+ AND m.effective_from <= e.ts
+ AND (m.effective_to IS NULL OR e.ts < m.effective_to)
+CROSS JOIN llm_meter.customers c
+WHERE c.email = 'demo@llm-meter.dev'
+ORDER BY e.seq;

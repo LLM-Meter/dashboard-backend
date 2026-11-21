@@ -7,6 +7,18 @@ This guide shows you how to start using the LLM Meter API to track your LLM usag
 - LLM Meter service running at `http://localhost:8080`
 - `curl` or any HTTP client
 
+## Demo account (dev only)
+
+A fresh dev database (`docker compose -f docker-compose.dev.yml down -v && make dev-docker`) is seeded by
+`scripts/seed.sql` with a customer **Demo Co** and 30 days of usage events. Use its API key to try the
+dashboard right away (the charts fill in within ~2 minutes of startup, once the aggregation job has run):
+
+```
+Authorization: Bearer llm_demo_key_0001
+```
+
+This key is for local development only. To get your own key, register a customer as below.
+
 ## Step 1: Register a New Customer
 
 First, create a customer account to get your API key.
