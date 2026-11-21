@@ -1,275 +1,0 @@
-==========================================
-  LLM Meter Aggregation System Test
-==========================================
-
-[0;34mStep 1: Register Test Customer[0m
-Customer ID: 4
-API Key: llm_ukJy9Y1NNmmEsAhe-gOowmVLFql4UbpWfqAuXKBjt1Q=
-
-[0;34mStep 2: Check Initial State of Tables[0m
-Checking usage_events table...
- usage_events_count 
---------------------
-                  0
-(1 row)
-
-
-Checking daily_cost_aggregations table...
- aggregations_count 
---------------------
-                  0
-(1 row)
-
-
-Checking aggregation_watermark table...
- aggregation_name | customer_id | aggregator_name | last_processed_at | events_processed | last_run_at | created_at | updated_at 
-------------------+-------------+-----------------+-------------------+------------------+-------------+------------+------------
-(0 rows)
-
-
-[0;34mStep 3: Create Test Usage Events[0m
-
-[1;33mTest Case 1: Single event with multiple aggregators[0m
-"id":58
- - Created event with 3 aggregators (team, project, environment)
-
-[1;33mTest Case 2: Multiple events for same aggregator[0m
- - Created event 1/3 (team=engineering, service=api)
- - Created event 2/3 (team=engineering, service=api)
- - Created event 3/3 (team=engineering, service=api)
-
-[1;33mTest Case 3: Events with different costs for ranking[0m
- - Created high-cost event
- - Created low-cost event
-
-[1;33mTest Case 4: Events with overlapping aggregators[0m
- - Created event (team=engineering, project=dashboard, environment=staging)
-
-[0;34mStep 4: State BEFORE Aggregation[0m
-
-Usage Events for Customer 4:
- id |     model     |   cost   |                                 aggregators                                  |           timestamp           
-----+---------------+----------+------------------------------------------------------------------------------+-------------------------------
- 58 | gpt-4-turbo   | 0.025000 | {"team": "engineering", "project": "llm-meter", "environment": "production"} | 2026-01-09 16:27:56.467903+00
- 59 | gpt-3.5-turbo | 0.000625 | {"team": "engineering", "service": "api"}                                    | 2026-01-09 16:27:56.547334+00
- 60 | gpt-3.5-turbo | 0.000625 | {"team": "engineering", "service": "api"}                                    | 2026-01-09 16:27:56.624173+00
- 61 | gpt-3.5-turbo | 0.000625 | {"team": "engineering", "service": "api"}                                    | 2026-01-09 16:27:56.701805+00
- 62 | gpt-4-turbo   | 0.125000 | {"team": "data-science", "project": "ml-training"}                           | 2026-01-09 16:27:56.779347+00
- 63 | gpt-3.5-turbo | 0.000250 | {"team": "support", "project": "chatbot"}                                    | 2026-01-09 16:27:56.862244+00
- 64 | gpt-4-turbo   | 0.050000 | {"team": "engineering", "project": "dashboard", "environment": "staging"}    | 2026-01-09 16:27:56.949113+00
-(7 rows)
-
-
-Total events created:
- total_events | total_cost | total_input_tokens | total_output_tokens 
---------------+------------+--------------------+---------------------
-            7 |   0.202125 |               9700 |                4850
-(1 row)
-
-
-Aggregators breakdown (what we expect to aggregate):
- aggregator_name | aggregator_value | event_count | total_cost 
------------------+------------------+-------------+------------
- environment     | staging          |           1 |   0.050000
- environment     | production       |           1 |   0.025000
- project         | ml-training      |           1 |   0.125000
- project         | dashboard        |           1 |   0.050000
- project         | llm-meter        |           1 |   0.025000
- project         | chatbot          |           1 |   0.000250
- service         | api              |           3 |   0.001875
- team            | data-science     |           1 |   0.125000
- team            | engineering      |           5 |   0.076875
- team            | support          |           1 |   0.000250
-(10 rows)
-
-
-Current watermark state:
- aggregation_name | customer_id | aggregator_name | last_processed_at | events_processed | last_run_at | created_at | updated_at 
-------------------+-------------+-----------------+-------------------+------------------+-------------+------------+------------
-(0 rows)
-
-
-[0;34mStep 5: Wait for Aggregation Job (60 seconds)[0m
-Aggregation jobs run every 1 minute...
-Waiting... 60 seconds remaining  Waiting... 59 seconds remaining  Waiting... 58 seconds remaining  Waiting... 57 seconds remaining  Waiting... 56 seconds remaining  Waiting... 55 seconds remaining  Waiting... 54 seconds remaining  Waiting... 53 seconds remaining  Waiting... 52 seconds remaining  Waiting... 51 seconds remaining  Waiting... 50 seconds remaining  Waiting... 49 seconds remaining  Waiting... 48 seconds remaining  Waiting... 47 seconds remaining  Waiting... 46 seconds remaining  Waiting... 45 seconds remaining  Waiting... 44 seconds remaining  Waiting... 43 seconds remaining  Waiting... 42 seconds remaining  Waiting... 41 seconds remaining  Waiting... 40 seconds remaining  Waiting... 39 seconds remaining  Waiting... 38 seconds remaining  Waiting... 37 seconds remaining  Waiting... 36 seconds remaining  Waiting... 35 seconds remaining  Waiting... 34 seconds remaining  Waiting... 33 seconds remaining  Waiting... 32 seconds remaining  Waiting... 31 seconds remaining  Waiting... 30 seconds remaining  Waiting... 29 seconds remaining  Waiting... 28 seconds remaining  Waiting... 27 seconds remaining  Waiting... 26 seconds remaining  Waiting... 25 seconds remaining  Waiting... 24 seconds remaining  Waiting... 23 seconds remaining  Waiting... 22 seconds remaining  Waiting... 21 seconds remaining  Waiting... 20 seconds remaining  Waiting... 19 seconds remaining  Waiting... 18 seconds remaining  Waiting... 17 seconds remaining  Waiting... 16 seconds remaining  Waiting... 15 seconds remaining  Waiting... 14 seconds remaining  Waiting... 13 seconds remaining  Waiting... 12 seconds remaining  Waiting... 11 seconds remaining  Waiting... 10 seconds remaining  Waiting... 9 seconds remaining  Waiting... 8 seconds remaining  Waiting... 7 seconds remaining  Waiting... 6 seconds remaining  Waiting... 5 seconds remaining  Waiting... 4 seconds remaining  Waiting... 3 seconds remaining  Waiting... 2 seconds remaining  Waiting... 1 seconds remaining  
-
-[0;34mStep 6: State AFTER Aggregation[0m
-
-Daily Cost Aggregations for Customer 4:
-    date    | aggregator_name | aggregator_value |   cost   | input_tokens | output_tokens |          created_at           |          updated_at           
-------------+-----------------+------------------+----------+--------------+---------------+-------------------------------+-------------------------------
- 2026-01-09 | environment     | production       | 0.025000 |         1000 |           500 | 2026-01-09 16:28:42.345227+00 | 2026-01-09 16:28:42.345227+00
- 2026-01-09 | environment     | staging          | 0.050000 |         2000 |          1000 | 2026-01-09 16:28:42.345227+00 | 2026-01-09 16:28:42.345227+00
- 2026-01-09 | project         | chatbot          | 0.000250 |          200 |           100 | 2026-01-09 16:28:42.346951+00 | 2026-01-09 16:28:42.346951+00
- 2026-01-09 | project         | dashboard        | 0.050000 |         2000 |          1000 | 2026-01-09 16:28:42.346951+00 | 2026-01-09 16:28:42.346951+00
- 2026-01-09 | project         | llm-meter        | 0.025000 |         1000 |           500 | 2026-01-09 16:28:42.346951+00 | 2026-01-09 16:28:42.346951+00
- 2026-01-09 | project         | ml-training      | 0.125000 |         5000 |          2500 | 2026-01-09 16:28:42.346951+00 | 2026-01-09 16:28:42.346951+00
- 2026-01-09 | service         | api              | 0.001875 |         1500 |           750 | 2026-01-09 16:28:42.344924+00 | 2026-01-09 16:28:42.344924+00
- 2026-01-09 | team            | data-science     | 0.125000 |         5000 |          2500 | 2026-01-09 16:28:42.344761+00 | 2026-01-09 16:28:42.344761+00
- 2026-01-09 | team            | engineering      | 0.076875 |         4500 |          2250 | 2026-01-09 16:28:42.344761+00 | 2026-01-09 16:28:42.344761+00
- 2026-01-09 | team            | support          | 0.000250 |          200 |           100 | 2026-01-09 16:28:42.344761+00 | 2026-01-09 16:28:42.344761+00
-(10 rows)
-
-
-Aggregation summary by aggregator name:
- aggregator_name | aggregation_count | total_cost | total_input_tokens | total_output_tokens 
------------------+-------------------+------------+--------------------+---------------------
- environment     |                 2 |   0.075000 |               3000 |                1500
- project         |                 4 |   0.200250 |               8200 |                4100
- service         |                 1 |   0.001875 |               1500 |                 750
- team            |                 3 |   0.202125 |               9700 |                4850
-(4 rows)
-
-
-Updated watermark state:
- aggregator_name |       last_processed_at       |          updated_at           
------------------+-------------------------------+-------------------------------
- environment     | 2026-01-09 16:27:56.949113+00 | 2026-01-09 16:28:42.345227+00
- project         | 2026-01-09 16:27:56.949113+00 | 2026-01-09 16:28:42.346951+00
- service         | 2026-01-09 16:27:56.701805+00 | 2026-01-09 16:28:42.344924+00
- team            | 2026-01-09 16:27:56.949113+00 | 2026-01-09 16:28:42.344761+00
-(4 rows)
-
-
-[0;34mStep 7: Verify Data Integrity[0m
-
-Comparing totals (should match):
-       source        | total_cost | total_input_tokens | total_output_tokens 
----------------------+------------+--------------------+---------------------
- usage_events        |   0.202125 |               9700 |                4850
- aggregations (team) |   0.202125 |               9700 |                4850
-(2 rows)
-
-
-[0;34mStep 8: Test API Endpoints[0m
-
-Get top costs by team:
-{
-    "data": {
-        "count": 3,
-        "items": [
-            {
-                "customer_id": 4,
-                "date": "2026-01-09T00:00:00Z",
-                "aggregator_name": "team",
-                "aggregator_value": "data-science",
-                "cost": 0.125,
-                "output_tokens": 2500,
-                "input_tokens": 5000,
-                "currency": "USD",
-                "aggregator_id": null,
-                "created_at": "2026-01-09T16:28:42.344761Z",
-                "updated_at": "2026-01-09T16:28:42.344761Z"
-            },
-            {
-                "customer_id": 4,
-                "date": "2026-01-09T00:00:00Z",
-                "aggregator_name": "team",
-                "aggregator_value": "engineering",
-                "cost": 0.076875,
-                "output_tokens": 2250,
-                "input_tokens": 4500,
-                "currency": "USD",
-                "aggregator_id": null,
-                "created_at": "2026-01-09T16:28:42.344761Z",
-                "updated_at": "2026-01-09T16:28:42.344761Z"
-            },
-            {
-                "customer_id": 4,
-                "date": "2026-01-09T00:00:00Z",
-                "aggregator_name": "team",
-                "aggregator_value": "support",
-                "cost": 0.00025,
-                "output_tokens": 100,
-                "input_tokens": 200,
-                "currency": "USD",
-                "aggregator_id": null,
-                "created_at": "2026-01-09T16:28:42.344761Z",
-                "updated_at": "2026-01-09T16:28:42.344761Z"
-            }
-        ]
-    },
-    "success": true
-}
-
-Get top costs by project:
-{
-    "data": {
-        "count": 4,
-        "items": [
-            {
-                "customer_id": 4,
-                "date": "2026-01-09T00:00:00Z",
-                "aggregator_name": "project",
-                "aggregator_value": "ml-training",
-                "cost": 0.125,
-                "output_tokens": 2500,
-                "input_tokens": 5000,
-                "currency": "USD",
-                "aggregator_id": null,
-                "created_at": "2026-01-09T16:28:42.346951Z",
-                "updated_at": "2026-01-09T16:28:42.346951Z"
-            },
-            {
-                "customer_id": 4,
-                "date": "2026-01-09T00:00:00Z",
-                "aggregator_name": "project",
-                "aggregator_value": "dashboard",
-                "cost": 0.05,
-                "output_tokens": 1000,
-                "input_tokens": 2000,
-                "currency": "USD",
-                "aggregator_id": null,
-                "created_at": "2026-01-09T16:28:42.346951Z",
-                "updated_at": "2026-01-09T16:28:42.346951Z"
-            },
-            {
-                "customer_id": 4,
-                "date": "2026-01-09T00:00:00Z",
-                "aggregator_name": "project",
-                "aggregator_value": "llm-meter",
-                "cost": 0.025,
-                "output_tokens": 500,
-                "input_tokens": 1000,
-                "currency": "USD",
-                "aggregator_id": null,
-                "created_at": "2026-01-09T16:28:42.346951Z",
-                "updated_at": "2026-01-09T16:28:42.346951Z"
-            },
-            {
-                "customer_id": 4,
-                "date": "2026-01-09T00:00:00Z",
-                "aggregator_name": "project",
-                "aggregator_value": "chatbot",
-                "cost": 0.00025,
-                "output_tokens": 100,
-                "input_tokens": 200,
-                "currency": "USD",
-                "aggregator_id": null,
-                "created_at": "2026-01-09T16:28:42.346951Z",
-                "updated_at": "2026-01-09T16:28:42.346951Z"
-            }
-        ]
-    },
-    "success": true
-}
-
-[0;34mStep 9: Test Incremental Updates[0m
-
-Adding more events to existing aggregators...
- - Added event to existing team=engineering, project=llm-meter
-
-Waiting for next aggregation cycle (60 seconds)...
-Waiting... 60 seconds remaining  Waiting... 59 seconds remaining  Waiting... 58 seconds remaining  Waiting... 57 seconds remaining  Waiting... 56 seconds remaining  Waiting... 55 seconds remaining  Waiting... 54 seconds remaining  Waiting... 53 seconds remaining  Waiting... 52 seconds remaining  Waiting... 51 seconds remaining  Waiting... 50 seconds remaining  Waiting... 49 seconds remaining  Waiting... 48 seconds remaining  Waiting... 47 seconds remaining  Waiting... 46 seconds remaining  Waiting... 45 seconds remaining  Waiting... 44 seconds remaining  Waiting... 43 seconds remaining  Waiting... 42 seconds remaining  Waiting... 41 seconds remaining  Waiting... 40 seconds remaining  Waiting... 39 seconds remaining  Waiting... 38 seconds remaining  Waiting... 37 seconds remaining  Waiting... 36 seconds remaining  Waiting... 35 seconds remaining  Waiting... 34 seconds remaining  Waiting... 33 seconds remaining  Waiting... 32 seconds remaining  Waiting... 31 seconds remaining  Waiting... 30 seconds remaining  Waiting... 29 seconds remaining  Waiting... 28 seconds remaining  Waiting... 27 seconds remaining  Waiting... 26 seconds remaining  Waiting... 25 seconds remaining  Waiting... 24 seconds remaining  Waiting... 23 seconds remaining  Waiting... 22 seconds remaining  Waiting... 21 seconds remaining  Waiting... 20 seconds remaining  Waiting... 19 seconds remaining  Waiting... 18 seconds remaining  Waiting... 17 seconds remaining  Waiting... 16 seconds remaining  Waiting... 15 seconds remaining  Waiting... 14 seconds remaining  Waiting... 13 seconds remaining  Waiting... 12 seconds remaining  Waiting... 11 seconds remaining  Waiting... 10 seconds remaining  Waiting... 9 seconds remaining  Waiting... 8 seconds remaining  Waiting... 7 seconds remaining  Waiting... 6 seconds remaining  Waiting... 5 seconds remaining  Waiting... 4 seconds remaining  Waiting... 3 seconds remaining  Waiting... 2 seconds remaining  Waiting... 1 seconds remaining  
-
-Updated aggregations:
- aggregator_name | aggregator_value |   cost   |          updated_at           
------------------+------------------+----------+-------------------------------
- project         | llm-meter        | 0.100000 | 2026-01-09 16:29:42.358+00
- team            | engineering      | 0.151875 | 2026-01-09 16:29:42.358072+00
-(2 rows)
-
-
-[0;32m==========================================
-  Aggregation Test Complete!
-==========================================\033[0m
