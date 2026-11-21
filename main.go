@@ -74,15 +74,18 @@ func main() {
 	dashboardService := service.NewDashboardService(dbPool.Pool, aggregatorRepo, llmModelRepo, overviewCardRepo, timeseriesGraphRepo, topCostByDimensionGraphRepo, usageEventRepo)
 
 	authMiddleware := appmiddleware.NewAuthMiddleware(customerRepo)
+	adminMiddleware := appmiddleware.NewAdminMiddleware(cfg.Server.AdminAPIKey)
 	customerHandler := handler.NewCustomerHandler(customerService)
 	usageEventHandler := handler.NewUsageEventHandler(usageEventService)
 	dashboardHandler := handler.NewDashboardHandler(dashboardService)
+	adminHandler := handler.NewAdminHandler(llmModelRepo, pricingService)
 
 	customerRouter := router.NewCustomerRouter(customerHandler, authMiddleware)
 	usageEventRouter := router.NewUsageEventRouter(usageEventHandler, authMiddleware)
 	dashboardRouter := router.NewDashboardRouter(dashboardHandler, authMiddleware)
+	adminRouter := router.NewAdminRouter(adminHandler, adminMiddleware)
 
-	appRouter := router.NewRouter(customerRouter, usageEventRouter, dashboardRouter, cfg)
+	appRouter := router.NewRouter(customerRouter, usageEventRouter, dashboardRouter, adminRouter, cfg)
 	r := appRouter.Setup()
 
 	server := &http.Server{
