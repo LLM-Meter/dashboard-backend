@@ -29,6 +29,7 @@ type DashboardService interface {
 	GetTopCostByDimensionGraphs(ctx context.Context, customerID int64) (*dtos.GetTopCostByDimensionGraphsResponse, error)
 	CreateTopCostByDimensionGraph(ctx context.Context, customerID int64, req *dtos.CreateTopCostByDimensionGraphRequest) (*dtos.CreateTopCostByDimensionGraphResponse, error)
 	DeleteTopCostByDimensionGraph(ctx context.Context, customerID int64, id int64) error
+	GetUnpricedModels(ctx context.Context, customerID int64, start, end string) (*dtos.GetUnpricedModelsResponse, error)
 }
 
 type dashboardService struct {
@@ -38,6 +39,7 @@ type dashboardService struct {
 	overviewCardRepository            repository.OverviewCardRepository
 	timeseriesGraphRepository         repository.TimeseriesGraphRepository
 	topCostByDimensionGraphRepository repository.TopCostByDimensionGraphRepository
+	usageEventRepository              repository.UsageEventRepository
 }
 
 func NewDashboardService(db *pgxpool.Pool,
@@ -46,6 +48,7 @@ func NewDashboardService(db *pgxpool.Pool,
 	overviewCardRepository repository.OverviewCardRepository,
 	timeseriesGraphRepository repository.TimeseriesGraphRepository,
 	topCostByDimensionGraphRepository repository.TopCostByDimensionGraphRepository,
+	usageEventRepository repository.UsageEventRepository,
 ) DashboardService {
 	return &dashboardService{
 		db:                                db,
@@ -54,6 +57,7 @@ func NewDashboardService(db *pgxpool.Pool,
 		overviewCardRepository:            overviewCardRepository,
 		timeseriesGraphRepository:         timeseriesGraphRepository,
 		topCostByDimensionGraphRepository: topCostByDimensionGraphRepository,
+		usageEventRepository:              usageEventRepository,
 	}
 }
 
@@ -260,19 +264,23 @@ func (s *dashboardService) getCostSummaryProviderCard(ctx context.Context, start
 
 
 		model_cost_breakdown_current as (
-			select ca.aggregator_value as model, SUM(ca.cost) as cost 
-			from cost_aggregations_current_period ca join llm_meter.llm_model lm
-			on ca.aggregator_value = lm.model, vars
-			where ca.aggregator_name = 'model' and lm.provider = vars.provider
+			select ca.aggregator_value as model, SUM(ca.cost) as cost
+			from cost_aggregations_current_period ca, vars
+			where ca.aggregator_name = 'model'
+			  and ca.aggregator_value in (
+			      select distinct lm.model from llm_meter.llm_model lm where lm.provider = vars.provider
+			  )
 			group by ca.aggregator_value
 		),
 
 
 		model_cost_breakdown_previous as (
-			select ca.aggregator_value as model, SUM(ca.cost) as cost 
-			from cost_aggregations_previous_period ca join llm_meter.llm_model lm
-			on ca.aggregator_value = lm.model, vars
-			where ca.aggregator_name = 'model' and lm.provider = vars.provider
+			select ca.aggregator_value as model, SUM(ca.cost) as cost
+			from cost_aggregations_previous_period ca, vars
+			where ca.aggregator_name = 'model'
+			  and ca.aggregator_value in (
+			      select distinct lm.model from llm_meter.llm_model lm where lm.provider = vars.provider
+			  )
 			group by ca.aggregator_value
 		),
 
@@ -699,4 +707,12 @@ func (s *dashboardService) DeleteTimeseriesGraph(ctx context.Context, customerID
 
 func (s *dashboardService) DeleteTopCostByDimensionGraph(ctx context.Context, customerID int64, id int64) error {
 	return s.topCostByDimensionGraphRepository.Delete(ctx, id, customerID)
+}
+
+func (s *dashboardService) GetUnpricedModels(ctx context.Context, customerID int64, start, end string) (*dtos.GetUnpricedModelsResponse, error) {
+	unpriced, err := s.usageEventRepository.ListUnpricedModels(ctx, customerID, start, end)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get unpriced models: %w", err)
+	}
+	return &dtos.GetUnpricedModelsResponse{UnpricedModels: unpriced}, nil
 }
