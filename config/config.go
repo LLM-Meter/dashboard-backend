@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
+	"sync"
 
 	"github.com/joho/godotenv"
 )
@@ -18,8 +20,6 @@ type MaintenanceConfig struct {
 
 type JobCreatorConfig struct {
 	IntervalMinutes int
-	BatchSize       int
-	MaxBatches      int
 }
 
 type Config struct {
@@ -37,6 +37,8 @@ type ServerConfig struct {
 	AdminAPIKey     string // empty disables the admin API
 	JWTSecret       string // signs dashboard session tokens; required
 	JWTTTLHours     int
+	LogFormat       string // "json" (default) or "text"
+	LogLevel        string // debug, info (default), warn, error
 }
 
 type DatabaseConfig struct {
@@ -52,12 +54,15 @@ type DatabaseConfig struct {
 	Debug           bool // when true, log every query (SQL + args) to stdout
 }
 
-var instance *Config
+var (
+	instance *Config
+	once     sync.Once
+)
 
 func GetConfig() *Config {
-	if instance == nil {
+	once.Do(func() {
 		instance = loadConfig()
-	}
+	})
 	return instance
 }
 
@@ -68,11 +73,13 @@ func loadConfig() *Config {
 		Server: ServerConfig{
 			Port:            getEnv("SERVER_PORT", "8080"),
 			Host:            getEnv("SERVER_HOST", "0.0.0.0"),
-			AllowedOrigins:  []string{getEnv("ALLOWED_ORIGINS", "*")},
+			AllowedOrigins:  splitList(getEnv("ALLOWED_ORIGINS", "*")),
 			ShutdownTimeout: getEnvAsInt("SHUTDOWN_TIMEOUT", 30),
 			AdminAPIKey:     getEnv("ADMIN_API_KEY", ""),
 			JWTSecret:       getEnv("JWT_SECRET", ""),
 			JWTTTLHours:     getEnvAsInt("JWT_TTL_HOURS", 168),
+			LogFormat:       getEnv("LOG_FORMAT", "json"),
+			LogLevel:        getEnv("LOG_LEVEL", "info"),
 		},
 		Database: DatabaseConfig{
 			Host:            getEnv("DB_HOST", "localhost"),
@@ -95,8 +102,6 @@ func loadConfig() *Config {
 		},
 		JobCreator: JobCreatorConfig{
 			IntervalMinutes: getEnvAsInt("JOB_CREATOR_INTERVAL_MINUTES", 120),
-			BatchSize:       getEnvAsInt("JOB_CREATOR_BATCH_SIZE", 1000),
-			MaxBatches:      getEnvAsInt("JOB_CREATOR_MAX_BATCHES", 10),
 		},
 	}
 }
@@ -121,4 +126,15 @@ func getEnvAsInt(key string, defaultValue int) int {
 		return value
 	}
 	return defaultValue
+}
+
+// splitList parses a comma-separated list, dropping blanks: "a, b,," -> [a b].
+func splitList(value string) []string {
+	var items []string
+	for _, item := range strings.Split(value, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			items = append(items, item)
+		}
+	}
+	return items
 }

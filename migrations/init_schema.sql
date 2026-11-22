@@ -75,7 +75,7 @@ CREATE TABLE IF NOT EXISTS llm_meter.usage_events (
 ) PARTITION BY RANGE (timestamp);
 
 -- Defined on the parent so every existing and future partition gets them automatically
--- (maintenance.service.go uses CREATE TABLE ... PARTITION OF, which inherits parent indexes).
+-- (repository/partition.repository.go uses CREATE TABLE ... PARTITION OF, which inherits parent indexes).
 CREATE UNIQUE INDEX IF NOT EXISTS uk_usage_events_customer_event
     ON llm_meter.usage_events (customer_id, event_id, timestamp);
 CREATE INDEX IF NOT EXISTS idx_usage_events_customer_ingested
