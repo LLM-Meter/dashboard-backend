@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LLM-Meter/dashboard-backend/auth"
 	"github.com/LLM-Meter/dashboard-backend/models"
 	"github.com/LLM-Meter/dashboard-backend/repository"
 )
@@ -17,6 +18,7 @@ import (
 type fakeCustomerRepo struct {
 	repository.CustomerRepository
 	customers map[string]*models.Customer
+	byID      map[int64]*models.Customer
 	findErr   error
 
 	mu          sync.Mutex
@@ -34,6 +36,16 @@ func (f *fakeCustomerRepo) FindByAPIKey(_ context.Context, apiKey string) (*mode
 	return nil, repository.ErrNotFound
 }
 
+func (f *fakeCustomerRepo) FindByID(_ context.Context, id int64) (*models.Customer, error) {
+	if f.findErr != nil {
+		return nil, f.findErr
+	}
+	if c, ok := f.byID[id]; ok {
+		return c, nil
+	}
+	return nil, repository.ErrNotFound
+}
+
 func (f *fakeCustomerRepo) UpdateLastUsedAt(_ context.Context, id int64) error {
 	f.mu.Lock()
 	f.lastUsedIDs = append(f.lastUsedIDs, id)
@@ -43,18 +55,24 @@ func (f *fakeCustomerRepo) UpdateLastUsedAt(_ context.Context, id int64) error {
 }
 
 func newFakeRepo() *fakeCustomerRepo {
+	active := &models.Customer{ID: 1, IsActive: true}
+	inactive := &models.Customer{ID: 2, IsActive: false}
 	return &fakeCustomerRepo{
-		customers: map[string]*models.Customer{
-			"good":     {ID: 1, IsActive: true},
-			"inactive": {ID: 2, IsActive: false},
-		},
-		updated: make(chan struct{}, 10),
+		customers: map[string]*models.Customer{"good": active, "inactive": inactive},
+		byID:      map[int64]*models.Customer{1: active, 2: inactive},
+		updated:   make(chan struct{}, 10),
 	}
 }
 
-func serve(m *AuthMiddleware, header string) *httptest.ResponseRecorder {
+var testTokens = auth.NewTokenIssuer("test-secret", time.Hour)
+
+func newTestMiddleware(repo *fakeCustomerRepo) *AuthMiddleware {
+	return NewAuthMiddleware(repo, testTokens)
+}
+
+func serve(mw func(http.Handler) http.Handler, header string) *httptest.ResponseRecorder {
 	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if id, _ := GetCustomerID(r.Context()); id == 0 {
+		if CustomerID(r.Context()) == 0 {
 			w.WriteHeader(http.StatusTeapot)
 			return
 		}
@@ -65,11 +83,37 @@ func serve(m *AuthMiddleware, header string) *httptest.ResponseRecorder {
 		req.Header.Set("Authorization", header)
 	}
 	rec := httptest.NewRecorder()
-	m.Authenticate(ok).ServeHTTP(rec, req)
+	mw(ok).ServeHTTP(rec, req)
 	return rec
 }
 
-func TestAuthenticateResponses(t *testing.T) {
+func assertErrorBody(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	var body struct {
+		Success *bool  `json:"success"`
+		Error   string `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("body %q: %v", rec.Body.String(), err)
+	}
+	if body.Success == nil || *body.Success || body.Error == "" {
+		t.Errorf("body = %s, want {success:false, error:...}", rec.Body.String())
+	}
+}
+
+func token(t *testing.T, id int64) string {
+	t.Helper()
+	tok, _, err := testTokens.Issue(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tok
+}
+
+func TestRequireAPIKeyResponses(t *testing.T) {
 	tests := []struct {
 		name    string
 		header  string
@@ -78,7 +122,9 @@ func TestAuthenticateResponses(t *testing.T) {
 	}{
 		{"missing header", "", nil, http.StatusUnauthorized},
 		{"no bearer prefix", "good", nil, http.StatusUnauthorized},
+		{"empty bearer", "Bearer ", nil, http.StatusUnauthorized},
 		{"unknown key", "Bearer nope", nil, http.StatusUnauthorized},
+		{"session token is not an api key", "Bearer " + token(t, 1), nil, http.StatusUnauthorized},
 		{"inactive", "Bearer inactive", nil, http.StatusForbidden},
 		{"db failure", "Bearer good", errors.New("connection refused"), http.StatusInternalServerError},
 		{"valid", "Bearer good", nil, http.StatusNoContent},
@@ -87,43 +133,76 @@ func TestAuthenticateResponses(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := newFakeRepo()
 			repo.findErr = tt.findErr
-			rec := serve(NewAuthMiddleware(repo), tt.header)
+			rec := serve(newTestMiddleware(repo).RequireAPIKey, tt.header)
 			if rec.Code != tt.want {
 				t.Fatalf("got %d, want %d", rec.Code, tt.want)
 			}
-			if tt.want == http.StatusNoContent {
-				return
-			}
-			if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
-				t.Errorf("Content-Type = %q", ct)
-			}
-			var body struct {
-				Success *bool  `json:"success"`
-				Error   string `json:"error"`
-			}
-			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-				t.Fatalf("body %q: %v", rec.Body.String(), err)
-			}
-			if body.Success == nil || *body.Success || body.Error == "" {
-				t.Errorf("body = %s, want {success:false, error:...}", rec.Body.String())
+			if tt.want != http.StatusNoContent {
+				assertErrorBody(t, rec)
 			}
 		})
 	}
 }
 
-func TestAuthenticateThrottlesLastUsedAt(t *testing.T) {
+func TestRequireSessionResponses(t *testing.T) {
+	tests := []struct {
+		name    string
+		header  string
+		findErr error
+		want    int
+	}{
+		{"missing header", "", nil, http.StatusUnauthorized},
+		{"no bearer prefix", token(t, 1), nil, http.StatusUnauthorized},
+		{"api key is not a session", "Bearer good", nil, http.StatusUnauthorized},
+		{"wrong secret", "Bearer " + func() string {
+			tok, _, _ := auth.NewTokenIssuer("other", time.Hour).Issue(1)
+			return tok
+		}(), nil, http.StatusUnauthorized},
+		{"deleted customer", "Bearer " + token(t, 99), nil, http.StatusUnauthorized},
+		{"inactive", "Bearer " + token(t, 2), nil, http.StatusForbidden},
+		{"db failure", "Bearer " + token(t, 1), errors.New("connection refused"), http.StatusInternalServerError},
+		{"valid", "Bearer " + token(t, 1), nil, http.StatusNoContent},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := newFakeRepo()
+			repo.findErr = tt.findErr
+			rec := serve(newTestMiddleware(repo).RequireSession, tt.header)
+			if rec.Code != tt.want {
+				t.Fatalf("got %d, want %d", rec.Code, tt.want)
+			}
+			if tt.want != http.StatusNoContent {
+				assertErrorBody(t, rec)
+			}
+		})
+	}
+}
+
+func TestRequireSessionDoesNotTouchLastUsedAt(t *testing.T) {
 	repo := newFakeRepo()
-	m := NewAuthMiddleware(repo)
+	if rec := serve(newTestMiddleware(repo).RequireSession, "Bearer "+token(t, 1)); rec.Code != http.StatusNoContent {
+		t.Fatalf("got %d", rec.Code)
+	}
+	select {
+	case <-repo.updated:
+		t.Fatal("session auth must not update the API key's last_used_at")
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestRequireAPIKeyThrottlesLastUsedAt(t *testing.T) {
+	repo := newFakeRepo()
+	m := newTestMiddleware(repo)
 
 	for i := 0; i < 5; i++ {
-		if rec := serve(m, "Bearer good"); rec.Code != http.StatusNoContent {
+		if rec := serve(m.RequireAPIKey, "Bearer good"); rec.Code != http.StatusNoContent {
 			t.Fatalf("request %d: got %d", i, rec.Code)
 		}
 	}
 	waitForUpdate(t, repo)
 
 	m.lastUsedWrites.Store(int64(1), time.Now().Add(-2*lastUsedWriteInterval))
-	serve(m, "Bearer good")
+	serve(m.RequireAPIKey, "Bearer good")
 	waitForUpdate(t, repo)
 
 	select {
@@ -136,6 +215,15 @@ func TestAuthenticateThrottlesLastUsedAt(t *testing.T) {
 	if len(repo.lastUsedIDs) != 2 {
 		t.Fatalf("last_used_at written %d times, want 2", len(repo.lastUsedIDs))
 	}
+}
+
+func TestCustomerIDPanicsWithoutAuth(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("expected panic")
+		}
+	}()
+	CustomerID(context.Background())
 }
 
 func waitForUpdate(t *testing.T, repo *fakeCustomerRepo) {

@@ -1,6 +1,7 @@
 -- ============================================================================
 -- Dev seed data: one demo customer with 30 days of usage events.
 -- Runs after init-db.sh (schema + llm_model prices).
+-- Dev only login: demo@llm-meter.dev / demo-password
 -- Dev only API key: llm_demo_key_0001
 --
 -- daily_cost_aggregations is left empty on purpose: the aggregation job fills it
@@ -9,8 +10,11 @@
 
 SELECT setseed(0.42);
 
-INSERT INTO llm_meter.customers (name, email, api_key_hash, is_active)
-VALUES ('Demo Co', 'demo@llm-meter.dev', encode(sha256('llm_demo_key_0001'::bytea), 'hex'), true);
+-- password_hash is bcrypt (cost 10) of 'demo-password'.
+INSERT INTO llm_meter.customers (name, email, password_hash, api_key_hash, api_key_prefix, api_key_created_at, is_active)
+VALUES ('Demo Co', 'demo@llm-meter.dev',
+        '$2a$10$AI91rz6bHvD521i/xppaIOMX3TbyvBpUqqytBgoum/GC/bYQAjjlS',
+        encode(sha256('llm_demo_key_0001'::bytea), 'hex'), 'llm_demo_key', NOW(), true);
 
 INSERT INTO llm_meter.aggregation_watermark (aggregation_name, customer_id, last_processed_ingested_at)
 SELECT 'daily_cost_aggregations', id, NULL

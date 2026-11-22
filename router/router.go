@@ -10,6 +10,7 @@ import (
 )
 
 type Router struct {
+	authRouter       *AuthRouter
 	customerRouter   *CustomerRouter
 	usageEventRouter *UsageEventRouter
 	dashboardRouter  *DashboardRouter
@@ -18,6 +19,7 @@ type Router struct {
 }
 
 func NewRouter(
+	authRouter *AuthRouter,
 	customerRouter *CustomerRouter,
 	usageEventRouter *UsageEventRouter,
 	dashboardRouter *DashboardRouter,
@@ -25,6 +27,7 @@ func NewRouter(
 	config *config.Config,
 ) *Router {
 	return &Router{
+		authRouter:       authRouter,
 		customerRouter:   customerRouter,
 		usageEventRouter: usageEventRouter,
 		dashboardRouter:  dashboardRouter,
@@ -53,6 +56,7 @@ func (router *Router) Setup() *chi.Mux {
 	})
 
 	r.Route("/api/v1", func(r chi.Router) {
+		r.Mount("/auth", router.authRouter.Routes())
 		r.Mount("/customers", router.customerRouter.Routes())
 		r.Mount("/usage-events", router.usageEventRouter.Routes())
 		r.Mount("/dashboard", router.dashboardRouter.Routes())

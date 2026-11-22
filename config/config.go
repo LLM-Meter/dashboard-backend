@@ -35,6 +35,8 @@ type ServerConfig struct {
 	AllowedOrigins  []string
 	ShutdownTimeout int
 	AdminAPIKey     string // empty disables the admin API
+	JWTSecret       string // signs dashboard session tokens; required
+	JWTTTLHours     int
 }
 
 type DatabaseConfig struct {
@@ -69,6 +71,8 @@ func loadConfig() *Config {
 			AllowedOrigins:  []string{getEnv("ALLOWED_ORIGINS", "*")},
 			ShutdownTimeout: getEnvAsInt("SHUTDOWN_TIMEOUT", 30),
 			AdminAPIKey:     getEnv("ADMIN_API_KEY", ""),
+			JWTSecret:       getEnv("JWT_SECRET", ""),
+			JWTTTLHours:     getEnvAsInt("JWT_TTL_HOURS", 168),
 		},
 		Database: DatabaseConfig{
 			Host:            getEnv("DB_HOST", "localhost"),

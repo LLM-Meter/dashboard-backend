@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/LLM-Meter/dashboard-backend/auth"
 	"github.com/LLM-Meter/dashboard-backend/config"
 	"github.com/LLM-Meter/dashboard-backend/database"
 	"github.com/LLM-Meter/dashboard-backend/handler"
@@ -26,6 +27,9 @@ import (
 
 func main() {
 	cfg := config.GetConfig()
+	if len(cfg.Server.JWTSecret) < 32 {
+		log.Fatal("JWT_SECRET must be set to at least 32 characters")
+	}
 
 	dbPool := database.GetDatabase()
 	if err := dbPool.Connect(context.Background(), &cfg.Database); err != nil {
@@ -73,19 +77,22 @@ func main() {
 	usageEventService := service.NewUsageEventService(usageEventRepo, aggregatorRepo, pricingService)
 	dashboardService := service.NewDashboardService(dbPool.Pool, aggregatorRepo, llmModelRepo, overviewCardRepo, timeseriesGraphRepo, topCostByDimensionGraphRepo, usageEventRepo)
 
-	authMiddleware := appmiddleware.NewAuthMiddleware(customerRepo)
+	tokenIssuer := auth.NewTokenIssuer(cfg.Server.JWTSecret, time.Duration(cfg.Server.JWTTTLHours)*time.Hour)
+	authMiddleware := appmiddleware.NewAuthMiddleware(customerRepo, tokenIssuer)
 	adminMiddleware := appmiddleware.NewAdminMiddleware(cfg.Server.AdminAPIKey)
+	authHandler := handler.NewAuthHandler(customerService, tokenIssuer)
 	customerHandler := handler.NewCustomerHandler(customerService)
 	usageEventHandler := handler.NewUsageEventHandler(usageEventService)
 	dashboardHandler := handler.NewDashboardHandler(dashboardService)
 	adminHandler := handler.NewAdminHandler(llmModelRepo, pricingService)
 
+	authRouter := router.NewAuthRouter(authHandler)
 	customerRouter := router.NewCustomerRouter(customerHandler, authMiddleware)
 	usageEventRouter := router.NewUsageEventRouter(usageEventHandler, authMiddleware)
 	dashboardRouter := router.NewDashboardRouter(dashboardHandler, authMiddleware)
 	adminRouter := router.NewAdminRouter(adminHandler, adminMiddleware)
 
-	appRouter := router.NewRouter(customerRouter, usageEventRouter, dashboardRouter, adminRouter, cfg)
+	appRouter := router.NewRouter(authRouter, customerRouter, usageEventRouter, dashboardRouter, adminRouter, cfg)
 	r := appRouter.Setup()
 
 	server := &http.Server{

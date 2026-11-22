@@ -6,18 +6,43 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/LLM-Meter/dashboard-backend/models"
 	"github.com/LLM-Meter/dashboard-backend/repository"
+	"golang.org/x/crypto/bcrypt"
 )
 
-// ErrEmailTaken is returned by Register when an account with the email already exists.
-var ErrEmailTaken = errors.New("an account with this email already exists")
+var (
+	// ErrEmailTaken is returned by Register when an account with the email already exists.
+	ErrEmailTaken = errors.New("an account with this email already exists")
+	// ErrInvalidCredentials is returned by Login for an unknown email or a wrong password alike.
+	ErrInvalidCredentials = errors.New("invalid email or password")
+	ErrAccountInactive    = errors.New("account is inactive")
+	ErrAPIKeyExists       = errors.New("an API key already exists; rotate it instead")
+	ErrNoAPIKey           = errors.New("no API key exists yet; create one first")
+)
+
+// apiKeyPrefixLen is how much of a key is stored in clear so the dashboard can identify it.
+const apiKeyPrefixLen = 12
+
+// dummyPasswordHash is compared against when the email is unknown, so a failed login
+// takes the same time whether or not the account exists.
+var dummyPasswordHash, _ = bcrypt.GenerateFromPassword([]byte("llm-meter-dummy-password"), bcrypt.DefaultCost)
+
+type APIKeyResult struct {
+	APIKey    string    `json:"api_key"`
+	Prefix    string    `json:"prefix"`
+	CreatedAt time.Time `json:"created_at"`
+}
 
 type CustomerService interface {
-	Register(ctx context.Context, customer *models.Customer) (*models.CustomerWithAPIKey, error)
+	Register(ctx context.Context, customer *models.Customer, password string) (*models.Customer, error)
+	Login(ctx context.Context, email, password string) (*models.Customer, error)
 	GetByID(ctx context.Context, id int64) (*models.CustomerResponse, error)
-	RegenerateAPIKey(ctx context.Context, id int64) (string, error)
+	CreateAPIKey(ctx context.Context, id int64) (*APIKeyResult, error)
+	RotateAPIKey(ctx context.Context, id int64) (*APIKeyResult, error)
 	Update(ctx context.Context, customer *models.Customer) error
 }
 
@@ -31,7 +56,13 @@ func NewCustomerService(customerRepo repository.CustomerRepository) CustomerServ
 	}
 }
 
-func (s *customerService) Register(ctx context.Context, customer *models.Customer) (*models.CustomerWithAPIKey, error) {
+func NormalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
+func (s *customerService) Register(ctx context.Context, customer *models.Customer, password string) (*models.Customer, error) {
+	customer.Email = NormalizeEmail(customer.Email)
+
 	_, err := s.customerRepo.FindByEmail(ctx, customer.Email)
 	switch {
 	case err == nil:
@@ -40,13 +71,14 @@ func (s *customerService) Register(ctx context.Context, customer *models.Custome
 		return nil, fmt.Errorf("failed to check email: %w", err)
 	}
 
-	apiKey, err := generateAPIKey()
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
-		return nil, fmt.Errorf("failed to generate API key: %w", err)
+		return nil, fmt.Errorf("failed to hash password: %w", err)
 	}
 
+	customer.PasswordHash = string(hash)
 	customer.IsActive = true
-	err = s.customerRepo.CreateWithWatermark(ctx, customer, repository.HashAPIKey(apiKey))
+	err = s.customerRepo.CreateWithWatermark(ctx, customer)
 	if errors.Is(err, repository.ErrConflict) {
 		return nil, ErrEmailTaken
 	}
@@ -54,10 +86,26 @@ func (s *customerService) Register(ctx context.Context, customer *models.Custome
 		return nil, fmt.Errorf("failed to register customer: %w", err)
 	}
 
-	return &models.CustomerWithAPIKey{
-		Customer: *customer,
-		APIKey:   apiKey,
-	}, nil
+	return customer, nil
+}
+
+func (s *customerService) Login(ctx context.Context, email, password string) (*models.Customer, error) {
+	customer, err := s.customerRepo.FindByEmail(ctx, NormalizeEmail(email))
+	if errors.Is(err, repository.ErrNotFound) {
+		_ = bcrypt.CompareHashAndPassword(dummyPasswordHash, []byte(password))
+		return nil, ErrInvalidCredentials
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to find customer: %w", err)
+	}
+
+	if bcrypt.CompareHashAndPassword([]byte(customer.PasswordHash), []byte(password)) != nil {
+		return nil, ErrInvalidCredentials
+	}
+	if !customer.IsActive {
+		return nil, ErrAccountInactive
+	}
+	return customer, nil
 }
 
 func (s *customerService) GetByID(ctx context.Context, id int64) (*models.CustomerResponse, error) {
@@ -66,40 +114,42 @@ func (s *customerService) GetByID(ctx context.Context, id int64) (*models.Custom
 		return nil, fmt.Errorf("failed to get customer: %w", err)
 	}
 
-	response := &models.CustomerResponse{
-		ID:        customer.ID,
-		Name:      customer.Name,
-		Email:     customer.Email,
-		Phone:     customer.Phone,
-		Address:   customer.Address,
-		City:      customer.City,
-		State:     customer.State,
-		Zip:       customer.Zip,
-		Country:   customer.Country,
-		IsActive:  customer.IsActive,
-		CreatedAt: customer.CreatedAt,
-		UpdatedAt: customer.UpdatedAt,
-	}
-
-	if customer.LastUsedAt.Valid {
-		response.LastUsedAt = &customer.LastUsedAt.Time
-	}
-
-	return response, nil
+	response := models.NewCustomerResponse(customer)
+	return &response, nil
 }
 
-func (s *customerService) RegenerateAPIKey(ctx context.Context, id int64) (string, error) {
-	newAPIKey, err := generateAPIKey()
+func (s *customerService) CreateAPIKey(ctx context.Context, id int64) (*APIKeyResult, error) {
+	key, err := generateAPIKey()
 	if err != nil {
-		return "", fmt.Errorf("failed to generate API key: %w", err)
+		return nil, fmt.Errorf("failed to generate API key: %w", err)
 	}
 
-	err = s.customerRepo.RegenerateAPIKey(ctx, id, repository.HashAPIKey(newAPIKey))
+	createdAt, err := s.customerRepo.CreateAPIKey(ctx, id, repository.HashAPIKey(key), key[:apiKeyPrefixLen])
+	if errors.Is(err, repository.ErrConflict) {
+		return nil, ErrAPIKeyExists
+	}
 	if err != nil {
-		return "", fmt.Errorf("failed to regenerate API key: %w", err)
+		return nil, fmt.Errorf("failed to create API key: %w", err)
 	}
 
-	return newAPIKey, nil
+	return &APIKeyResult{APIKey: key, Prefix: key[:apiKeyPrefixLen], CreatedAt: createdAt}, nil
+}
+
+func (s *customerService) RotateAPIKey(ctx context.Context, id int64) (*APIKeyResult, error) {
+	key, err := generateAPIKey()
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate API key: %w", err)
+	}
+
+	createdAt, err := s.customerRepo.RotateAPIKey(ctx, id, repository.HashAPIKey(key), key[:apiKeyPrefixLen])
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, ErrNoAPIKey
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to rotate API key: %w", err)
+	}
+
+	return &APIKeyResult{APIKey: key, Prefix: key[:apiKeyPrefixLen], CreatedAt: createdAt}, nil
 }
 
 func (s *customerService) Update(ctx context.Context, customer *models.Customer) error {

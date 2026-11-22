@@ -23,11 +23,7 @@ func NewDashboardHandler(service service.DashboardService) *DashboardHandler {
 }
 
 func (h *DashboardHandler) GetCostOverview(w http.ResponseWriter, r *http.Request) {
-	customerID, ok := middleware.GetCustomerID(r.Context())
-	if !ok {
-		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
+	customerID := middleware.CustomerID(r.Context())
 
 	var req dtos.CostOverviewRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -64,11 +60,7 @@ func (h *DashboardHandler) GetCostOverview(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *DashboardHandler) GetTotalCostTimeseries(w http.ResponseWriter, r *http.Request) {
-	customerID, ok := middleware.GetCustomerID(r.Context())
-	if !ok {
-		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
+	customerID := middleware.CustomerID(r.Context())
 
 	start, end, errs := parseDateRange(r)
 	if len(errs) > 0 {
@@ -86,11 +78,7 @@ func (h *DashboardHandler) GetTotalCostTimeseries(w http.ResponseWriter, r *http
 }
 
 func (h *DashboardHandler) GetAICostTimeseriesByDimension(w http.ResponseWriter, r *http.Request) {
-	customerID, ok := middleware.GetCustomerID(r.Context())
-	if !ok {
-		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
+	customerID := middleware.CustomerID(r.Context())
 
 	start, end, errs := parseDateRange(r)
 	dimension, dimErrs := parseDimension(r)
@@ -110,11 +98,7 @@ func (h *DashboardHandler) GetAICostTimeseriesByDimension(w http.ResponseWriter,
 }
 
 func (h *DashboardHandler) GetTotalAICostByDimension(w http.ResponseWriter, r *http.Request) {
-	customerID, ok := middleware.GetCustomerID(r.Context())
-	if !ok {
-		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
+	customerID := middleware.CustomerID(r.Context())
 
 	start, end, errs := parseDateRange(r)
 	dimension, dimErrs := parseDimension(r)
@@ -134,11 +118,7 @@ func (h *DashboardHandler) GetTotalAICostByDimension(w http.ResponseWriter, r *h
 }
 
 func (h *DashboardHandler) GetLLMModels(w http.ResponseWriter, r *http.Request) {
-	customerID, ok := middleware.GetCustomerID(r.Context())
-	if !ok {
-		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
+	customerID := middleware.CustomerID(r.Context())
 
 	resp, err := h.service.GetLLMModels(r.Context(), customerID)
 	if err != nil {
@@ -149,11 +129,7 @@ func (h *DashboardHandler) GetLLMModels(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *DashboardHandler) GetAggregators(w http.ResponseWriter, r *http.Request) {
-	customerID, ok := middleware.GetCustomerID(r.Context())
-	if !ok {
-		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
+	customerID := middleware.CustomerID(r.Context())
 
 	resp, err := h.service.GetAggregators(r.Context(), customerID)
 	if err != nil {
@@ -164,11 +140,7 @@ func (h *DashboardHandler) GetAggregators(w http.ResponseWriter, r *http.Request
 }
 
 func (h *DashboardHandler) GetOverviewCards(w http.ResponseWriter, r *http.Request) {
-	customerID, ok := middleware.GetCustomerID(r.Context())
-	if !ok {
-		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
+	customerID := middleware.CustomerID(r.Context())
 
 	resp, err := h.service.GetOverviewCards(r.Context(), customerID)
 	if err != nil {
@@ -179,11 +151,7 @@ func (h *DashboardHandler) GetOverviewCards(w http.ResponseWriter, r *http.Reque
 }
 
 func (h *DashboardHandler) CreateOverviewCard(w http.ResponseWriter, r *http.Request) {
-	customerID, ok := middleware.GetCustomerID(r.Context())
-	if !ok {
-		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
+	customerID := middleware.CustomerID(r.Context())
 
 	var req dtos.CreateOverviewCardRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -205,11 +173,7 @@ func (h *DashboardHandler) CreateOverviewCard(w http.ResponseWriter, r *http.Req
 }
 
 func (h *DashboardHandler) GetTimeseriesGraphs(w http.ResponseWriter, r *http.Request) {
-	customerID, ok := middleware.GetCustomerID(r.Context())
-	if !ok {
-		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
+	customerID := middleware.CustomerID(r.Context())
 
 	resp, err := h.service.GetTimeseriesGraphs(r.Context(), customerID)
 	if err != nil {
@@ -220,11 +184,7 @@ func (h *DashboardHandler) GetTimeseriesGraphs(w http.ResponseWriter, r *http.Re
 }
 
 func (h *DashboardHandler) CreateTimeseriesGraph(w http.ResponseWriter, r *http.Request) {
-	customerID, ok := middleware.GetCustomerID(r.Context())
-	if !ok {
-		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
+	customerID := middleware.CustomerID(r.Context())
 
 	var req dtos.CreateTimeseriesGraphRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -246,11 +206,7 @@ func (h *DashboardHandler) CreateTimeseriesGraph(w http.ResponseWriter, r *http.
 }
 
 func (h *DashboardHandler) GetTopCostByDimensionGraphs(w http.ResponseWriter, r *http.Request) {
-	customerID, ok := middleware.GetCustomerID(r.Context())
-	if !ok {
-		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
+	customerID := middleware.CustomerID(r.Context())
 
 	resp, err := h.service.GetTopCostByDimensionGraphs(r.Context(), customerID)
 	if err != nil {
@@ -261,11 +217,7 @@ func (h *DashboardHandler) GetTopCostByDimensionGraphs(w http.ResponseWriter, r 
 }
 
 func (h *DashboardHandler) CreateTopCostByDimensionGraph(w http.ResponseWriter, r *http.Request) {
-	customerID, ok := middleware.GetCustomerID(r.Context())
-	if !ok {
-		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
+	customerID := middleware.CustomerID(r.Context())
 
 	var req dtos.CreateTopCostByDimensionGraphRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -287,11 +239,7 @@ func (h *DashboardHandler) CreateTopCostByDimensionGraph(w http.ResponseWriter, 
 }
 
 func (h *DashboardHandler) DeleteOverviewCard(w http.ResponseWriter, r *http.Request) {
-	customerID, ok := middleware.GetCustomerID(r.Context())
-	if !ok {
-		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
+	customerID := middleware.CustomerID(r.Context())
 
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
@@ -311,11 +259,7 @@ func (h *DashboardHandler) DeleteOverviewCard(w http.ResponseWriter, r *http.Req
 }
 
 func (h *DashboardHandler) DeleteTimeseriesGraph(w http.ResponseWriter, r *http.Request) {
-	customerID, ok := middleware.GetCustomerID(r.Context())
-	if !ok {
-		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
+	customerID := middleware.CustomerID(r.Context())
 
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
@@ -335,11 +279,7 @@ func (h *DashboardHandler) DeleteTimeseriesGraph(w http.ResponseWriter, r *http.
 }
 
 func (h *DashboardHandler) DeleteTopCostByDimensionGraph(w http.ResponseWriter, r *http.Request) {
-	customerID, ok := middleware.GetCustomerID(r.Context())
-	if !ok {
-		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
+	customerID := middleware.CustomerID(r.Context())
 
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
@@ -359,11 +299,7 @@ func (h *DashboardHandler) DeleteTopCostByDimensionGraph(w http.ResponseWriter, 
 }
 
 func (h *DashboardHandler) GetUnpricedModels(w http.ResponseWriter, r *http.Request) {
-	customerID, ok := middleware.GetCustomerID(r.Context())
-	if !ok {
-		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
+	customerID := middleware.CustomerID(r.Context())
 
 	startDate, endDate, errs := parseDateRange(r)
 	if len(errs) > 0 {
