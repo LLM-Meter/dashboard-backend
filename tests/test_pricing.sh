@@ -65,11 +65,15 @@ TWO_DAYS_AGO=$(day_utc -2d "2 days ago")
 TOMORROW_TS=$(date -u -v+1d +%Y-%m-%dT00:00:00Z 2>/dev/null || date -u -d "tomorrow" +%Y-%m-%dT00:00:00Z)
 RUN=$(date +%s)
 
-step "1. Register a customer"
-request POST "$API/customers/register" "{\"name\": \"Pricing Test $RUN\", \"email\": \"pricing-$RUN@example.com\"}"
+step "1. Register a customer and create its API key"
+request POST "$API/auth/register" "{\"name\": \"Pricing Test $RUN\", \"email\": \"pricing-$RUN@example.com\", \"password\": \"pricing-test-password\"}"
 expect "register status" "$STATUS" "201"
-API_KEY=$(echo "$BODY" | jq -r '.data.api_key')
+SESSION_TOKEN=$(echo "$BODY" | jq -r '.data.token')
 CUSTOMER_ID=$(echo "$BODY" | jq -r '.data.customer.id')
+SESSION=(-H "Authorization: Bearer $SESSION_TOKEN")
+request POST "$API/customers/me/api-key" "" "${SESSION[@]}"
+expect "create api key status" "$STATUS" "201"
+API_KEY=$(echo "$BODY" | jq -r '.data.api_key')
 AUTH=(-H "Authorization: Bearer $API_KEY")
 echo "customer_id=$CUSTOMER_ID"
 
@@ -145,7 +149,7 @@ request POST "$API/usage-events/batch" '{"events": []}' "${AUTH[@]}"
 expect "empty batch status" "$STATUS" "400"
 
 step "6. Unpriced models endpoint"
-request GET "$API/dashboard/unpriced-models?start_date=$TODAY&end_date=$TODAY" "" "${AUTH[@]}"
+request GET "$API/dashboard/unpriced-models?start_date=$TODAY&end_date=$TODAY" "" "${SESSION[@]}"
 expect "status code" "$STATUS" "200"
 expect "unpriced model" "$(echo "$BODY" | jq -r '.data.unpriced_models[0].model')" "brand-new-model"
 expect "unpriced count" "$(echo "$BODY" | jq -r '.data.unpriced_models[0].event_count')" "1"
@@ -217,7 +221,7 @@ else
   request POST "$API/dashboard/cost-overview" "{
     \"start_date\": \"$TODAY\", \"end_date\": \"$TODAY\",
     \"cards\": [ { \"card_type\": \"provider\", \"provider_name\": \"openai\" } ]
-  }" "${AUTH[@]}"
+  }" "${SESSION[@]}"
   expect "status code" "$STATUS" "200"
   echo "$BODY" | jq -c '.data.cards[0]'
   expect "gpt-4o model cost" \

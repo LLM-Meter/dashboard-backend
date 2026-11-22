@@ -17,7 +17,7 @@ Start the service:
 make start
 ```
 
-This will build and start the service with PostgreSQL, run migrations, seed sample data, and start the API server on `http://localhost:8080`. The seed creates a demo customer whose dev-only API key is `llm_demo_key_0001` (see `docs/API_QUICKSTART.md`).
+This will build and start the service with PostgreSQL, run migrations, seed sample data, and start the API server on `http://localhost:8080`. The seed creates a demo customer you can sign in to the dashboard with as `demo@llm-meter.dev` / `demo-password`; its dev-only API key for sending usage events is `llm_demo_key_0001` (see `docs/API_QUICKSTART.md`). `make start` requires `JWT_SECRET` (at least 32 characters) to be set; the dev compose file sets an insecure default.
 
 Stop the service:
 

@@ -7,69 +7,108 @@ This guide shows you how to start using the LLM Meter API to track your LLM usag
 - LLM Meter service running at `http://localhost:8080`
 - `curl` or any HTTP client
 
+## Two kinds of credentials
+
+| Credential | Get it from | Send it to |
+|---|---|---|
+| **Session token** (JWT, valid 7 days) | `POST /api/v1/auth/register` or `POST /api/v1/auth/login` | `/api/v1/customers/*` and `/api/v1/dashboard/*` |
+| **API key** (`llm_...`) | `POST /api/v1/customers/me/api-key` (needs a session token) | `/api/v1/usage-events*` only |
+
+Both go in the same header: `Authorization: Bearer <credential>`. Using one where the other is
+expected returns `401`.
+
 ## Demo account (dev only)
 
 A fresh dev database (`docker compose -f docker-compose.dev.yml down -v && make dev-docker`) is seeded by
-`scripts/seed.sql` with a customer **Demo Co** and 30 days of usage events. Use its API key to try the
-dashboard right away (the charts fill in within ~2 minutes of startup, once the aggregation job has run):
+`scripts/seed.sql` with a customer **Demo Co** and 30 days of usage events (the charts fill in within
+~2 minutes of startup, once the aggregation job has run):
 
-```
-Authorization: Bearer llm_demo_key_0001
-```
+- Dashboard login: `demo@llm-meter.dev` / `demo-password`
+- API key: `llm_demo_key_0001`
 
-This key is for local development only. To get your own key, register a customer as below.
+These are for local development only.
 
-## Step 1: Register a New Customer
+## Step 1: Create an account and an API key
 
-First, create a customer account to get your API key.
-
-### Request
+### Register — `POST /api/v1/auth/register`
 
 ```bash
-curl -X POST http://localhost:8080/api/v1/customers/register \
+curl -X POST http://localhost:8080/api/v1/auth/register \
   -H "Content-Type: application/json" \
   -d '{
     "name": "Acme Corporation",
     "email": "api@acme.com",
-    "phone": "+1-555-0100",
-    "city": "San Francisco",
-    "state": "CA",
-    "country": "USA"
+    "password": "a-long-password"
   }'
 ```
 
-### Response
-
-`201 Created`:
+`password` must be 8–72 characters. Emails are case-insensitive. Optional contact fields (`phone`,
+`address`, `city`, `state`, `zip`, `country`) are accepted too. Response `201 Created`:
 
 ```json
 {
   "success": true,
   "data": {
+    "token": "eyJhbGciOiJIUzI1NiIs...",
+    "expires_at": "2026-11-29T10:00:00Z",
     "customer": {
       "id": 1,
       "name": "Acme Corporation",
       "email": "api@acme.com",
-      "phone": "+1-555-0100",
-      "city": "San Francisco",
-      "state": "CA",
-      "country": "USA",
       "is_active": true,
-      "created_at": "2026-01-10T19:00:00Z",
-      "updated_at": "2026-01-10T19:00:00Z"
-    },
-    "api_key": "llm_rOI91MCOVhfvOC5-6eLj7d_ON62Y3TZnWM4Ffo4Jvjo=",
-    "message": "Customer registered successfully. Please save your API key securely."
+      "api_key": null,
+      "created_at": "2026-11-22T10:00:00Z",
+      "updated_at": "2026-11-22T10:00:00Z"
+    }
   }
 }
 ```
 
-An email that is already registered returns `409` with
-`{"success": false, "error": "an account with this email already exists"}`.
+An email that is already registered returns `409`.
 
-**⚠️ Important:** Save your API key securely! It cannot be retrieved later (only regenerated with
-`POST /api/v1/customers/regenerate-key`). `GET /api/v1/customers/me` returns your account in the same
-`{"success": true, "data": {...}}` envelope.
+### Log in — `POST /api/v1/auth/login`
+
+```bash
+curl -X POST http://localhost:8080/api/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{ "email": "api@acme.com", "password": "a-long-password" }'
+```
+
+Returns `200` with the same body as register. A wrong password or unknown email returns `401`
+`Invalid email or password`; a deactivated account returns `403`.
+
+### Create the API key — `POST /api/v1/customers/me/api-key`
+
+New accounts have no API key. Create one with the session token:
+
+```bash
+curl -X POST http://localhost:8080/api/v1/customers/me/api-key \
+  -H "Authorization: Bearer YOUR_SESSION_TOKEN"
+```
+
+Response `201 Created`:
+
+```json
+{
+  "success": true,
+  "data": {
+    "api_key": "llm_rOI91MCOVhfvOC5-6eLj7d_ON62Y3TZnWM4Ffo4Jvjo=",
+    "prefix": "llm_rOI91MCO",
+    "created_at": "2026-11-22T10:01:00Z"
+  }
+}
+```
+
+**⚠️ Important:** the full key is shown only here. The server stores a SHA-256 digest, so it can't be
+retrieved later. Calling this again when a key exists returns `409`.
+
+### Rotate the API key — `POST /api/v1/customers/me/api-key/rotate`
+
+Replaces the key and returns the new one in the same shape (`200`). The old key stops working
+immediately. Returns `404` if there is no key yet.
+
+`GET /api/v1/customers/me` shows the current key's `prefix`, `created_at` and `last_used_at` under
+`api_key` (or `null`), never the key itself.
 
 ---
 
@@ -83,7 +122,7 @@ output) and prices it.
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/usage-events \
-  -H "Authorization: Bearer llm_rOI91MCOVhfvOC5-6eLj7d_ON62Y3TZnWM4Ffo4Jvjo=" \
+  -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "event_id": "evt_01JDXYZ",
@@ -236,7 +275,7 @@ List them with:
 
 ```bash
 curl "http://localhost:8080/api/v1/dashboard/unpriced-models?start_date=2026-11-01&end_date=2026-11-21" \
-  -H "Authorization: Bearer YOUR_API_KEY"
+  -H "Authorization: Bearer YOUR_SESSION_TOKEN"
 ```
 
 ---
@@ -253,14 +292,14 @@ and the range can be at most 366 days. Response shapes are in `api-contracts/`.
 
 ```bash
 curl "http://localhost:8080/api/v1/dashboard/total-cost-timeseries?start_date=2026-11-01&end_date=2026-11-21" \
-  -H "Authorization: Bearer YOUR_API_KEY"
+  -H "Authorization: Bearer YOUR_SESSION_TOKEN"
 ```
 
 ### Cost per day by dimension — `GET /api/v1/dashboard/ai-cost-timeseries-by-dimension`
 
 ```bash
 curl "http://localhost:8080/api/v1/dashboard/ai-cost-timeseries-by-dimension?start_date=2026-11-01&end_date=2026-11-21&dimension=feature" \
-  -H "Authorization: Bearer YOUR_API_KEY"
+  -H "Authorization: Bearer YOUR_SESSION_TOKEN"
 ```
 
 Days are ascending and every day lists the same values in the same order (highest total spend first).
@@ -269,7 +308,7 @@ Days are ascending and every day lists the same values in the same order (highes
 
 ```bash
 curl "http://localhost:8080/api/v1/dashboard/total-ai-cost-by-dimension?start_date=2026-11-01&end_date=2026-11-21&dimension=model" \
-  -H "Authorization: Bearer YOUR_API_KEY"
+  -H "Authorization: Bearer YOUR_SESSION_TOKEN"
 ```
 
 ### Overview cards — `POST /api/v1/dashboard/cost-overview`
@@ -278,7 +317,7 @@ Takes a JSON body because it carries a list of 1–5 card specs:
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/dashboard/cost-overview \
-  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Authorization: Bearer YOUR_SESSION_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "start_date": "2026-11-01",
