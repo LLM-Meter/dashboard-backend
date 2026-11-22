@@ -2,6 +2,7 @@ package repository
 
 import (
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -11,16 +12,17 @@ var (
 	ErrConflict = errors.New("conflict")
 )
 
-// conflictError carries a client-facing message and matches ErrConflict.
-type conflictError struct {
-	msg string
+// VersionConflictError is returned when a new price version does not start after the
+// open version. It matches ErrConflict.
+type VersionConflictError struct {
+	CurrentEffectiveFrom time.Time
 }
 
-func (e *conflictError) Error() string {
-	return e.msg
+func (e *VersionConflictError) Error() string {
+	return "conflict: effective_from not after current version's (" + e.CurrentEffectiveFrom.UTC().Format(time.RFC3339) + ")"
 }
 
-func (e *conflictError) Is(target error) bool {
+func (e *VersionConflictError) Is(target error) bool {
 	return target == ErrConflict
 }
 

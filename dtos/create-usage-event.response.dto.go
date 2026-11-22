@@ -1,15 +1,14 @@
 package dtos
 
+import "github.com/LLM-Meter/dashboard-backend/apperr"
+
 const (
 	UsageEventStatusAccepted  = "accepted"
 	UsageEventStatusDuplicate = "duplicate"
 	UsageEventStatusRejected  = "rejected"
 )
 
-type FieldError struct {
-	Field   string `json:"field"`
-	Message string `json:"message"`
-}
+type FieldError = apperr.FieldError
 
 type UsageEventResult struct {
 	Index       *int         `json:"index,omitempty"` // only in batch

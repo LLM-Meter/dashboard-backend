@@ -2,11 +2,15 @@ package middleware
 
 import (
 	"crypto/subtle"
-	"encoding/json"
 	"net/http"
+
+	"github.com/LLM-Meter/dashboard-backend/apperr"
+	"github.com/LLM-Meter/dashboard-backend/response"
 )
 
 const AdminKeyHeader = "X-Admin-Key"
+
+var errInvalidAdminKey = apperr.Unauthorized("Invalid admin key")
 
 type AdminMiddleware struct {
 	adminAPIKey string
@@ -27,12 +31,7 @@ func (m *AdminMiddleware) Authenticate(next http.Handler) http.Handler {
 
 		key := r.Header.Get(AdminKeyHeader)
 		if subtle.ConstantTimeCompare([]byte(key), []byte(m.adminAPIKey)) != 1 {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusUnauthorized)
-			json.NewEncoder(w).Encode(map[string]interface{}{
-				"success": false,
-				"error":   "Invalid admin key",
-			})
+			response.Error(w, r, errInvalidAdminKey)
 			return
 		}
 

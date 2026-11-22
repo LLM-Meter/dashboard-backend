@@ -1,18 +1,17 @@
 package handler
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 
+	"github.com/LLM-Meter/dashboard-backend/apperr"
 	"github.com/LLM-Meter/dashboard-backend/dtos"
 	"github.com/LLM-Meter/dashboard-backend/middleware"
-	"github.com/LLM-Meter/dashboard-backend/repository"
+	"github.com/LLM-Meter/dashboard-backend/response"
 	"github.com/LLM-Meter/dashboard-backend/service"
-	"github.com/go-chi/chi/v5"
 )
+
+var errCardCount = apperr.Invalid("Cards must be between 1 and 5")
 
 type DashboardHandler struct {
 	service service.DashboardService
@@ -26,37 +25,37 @@ func (h *DashboardHandler) GetCostOverview(w http.ResponseWriter, r *http.Reques
 	customerID := middleware.CustomerID(r.Context())
 
 	var req dtos.CostOverviewRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		RespondWithError(w, http.StatusBadRequest, "Invalid request body")
+	if err := decodeJSON(r, &req); err != nil {
+		response.Error(w, r, err)
 		return
 	}
 
 	errs := validateDateRange(req.StartDate, req.EndDate)
-	errs = append(errs, ValidateStruct(&req)...)
+	errs = append(errs, fieldErrors(&req)...)
 	for i, card := range req.Cards {
 		switch {
 		case card.CardType == "provider" && card.ProviderName == "":
-			errs = append(errs, ValidationError{Field: fmt.Sprintf("cards[%d].provider_name", i), Message: "provider_name is required for provider cards"})
+			errs = append(errs, apperr.Field(fmt.Sprintf("cards[%d].provider_name", i), "provider_name is required for provider cards"))
 		case card.CardType == "dimension" && card.DimensionName == "":
-			errs = append(errs, ValidationError{Field: fmt.Sprintf("cards[%d].dimension_name", i), Message: "dimension_name is required for dimension cards"})
+			errs = append(errs, apperr.Field(fmt.Sprintf("cards[%d].dimension_name", i), "dimension_name is required for dimension cards"))
 		}
 	}
 	if len(errs) > 0 {
-		RespondWithValidationErrors(w, errs)
+		response.Error(w, r, apperr.Validation(errs))
 		return
 	}
 
 	if len(req.Cards) == 0 || len(req.Cards) > 5 {
-		RespondWithError(w, http.StatusBadRequest, "Cards must be between 1 and 5")
+		response.Error(w, r, errCardCount)
 		return
 	}
 
 	resp, err := h.service.GetCostOverview(r.Context(), customerID, &req)
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
-	RespondWithSuccess(w, resp)
+	response.OK(w, resp)
 }
 
 func (h *DashboardHandler) GetTotalCostTimeseries(w http.ResponseWriter, r *http.Request) {
@@ -64,17 +63,17 @@ func (h *DashboardHandler) GetTotalCostTimeseries(w http.ResponseWriter, r *http
 
 	start, end, errs := parseDateRange(r)
 	if len(errs) > 0 {
-		RespondWithValidationErrors(w, errs)
+		response.Error(w, r, apperr.Validation(errs))
 		return
 	}
 	req := dtos.TotalCostTimeseriesRequest{StartDate: start, EndDate: end}
 
 	resp, err := h.service.GetTotalCostTimeseries(r.Context(), customerID, &req)
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
-	RespondWithSuccess(w, resp)
+	response.OK(w, resp)
 }
 
 func (h *DashboardHandler) GetAICostTimeseriesByDimension(w http.ResponseWriter, r *http.Request) {
@@ -84,17 +83,17 @@ func (h *DashboardHandler) GetAICostTimeseriesByDimension(w http.ResponseWriter,
 	dimension, dimErrs := parseDimension(r)
 	errs = append(errs, dimErrs...)
 	if len(errs) > 0 {
-		RespondWithValidationErrors(w, errs)
+		response.Error(w, r, apperr.Validation(errs))
 		return
 	}
 	req := dtos.AICostTimeseriesByDimensionRequest{StartDate: start, EndDate: end, Dimension: dimension}
 
 	resp, err := h.service.GetAICostTimeseriesByDimension(r.Context(), customerID, &req)
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
-	RespondWithSuccess(w, resp)
+	response.OK(w, resp)
 }
 
 func (h *DashboardHandler) GetTotalAICostByDimension(w http.ResponseWriter, r *http.Request) {
@@ -104,17 +103,17 @@ func (h *DashboardHandler) GetTotalAICostByDimension(w http.ResponseWriter, r *h
 	dimension, dimErrs := parseDimension(r)
 	errs = append(errs, dimErrs...)
 	if len(errs) > 0 {
-		RespondWithValidationErrors(w, errs)
+		response.Error(w, r, apperr.Validation(errs))
 		return
 	}
 	req := dtos.TotalAICostByDimensionRequest{StartDate: start, EndDate: end, Dimension: dimension}
 
 	resp, err := h.service.GetTotalAICostByDimension(r.Context(), customerID, &req)
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
-	RespondWithSuccess(w, resp)
+	response.OK(w, resp)
 }
 
 func (h *DashboardHandler) GetLLMModels(w http.ResponseWriter, r *http.Request) {
@@ -122,10 +121,10 @@ func (h *DashboardHandler) GetLLMModels(w http.ResponseWriter, r *http.Request) 
 
 	resp, err := h.service.GetLLMModels(r.Context(), customerID)
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
-	RespondWithSuccess(w, resp)
+	response.OK(w, resp)
 }
 
 func (h *DashboardHandler) GetAggregators(w http.ResponseWriter, r *http.Request) {
@@ -133,10 +132,10 @@ func (h *DashboardHandler) GetAggregators(w http.ResponseWriter, r *http.Request
 
 	resp, err := h.service.GetAggregators(r.Context(), customerID)
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
-	RespondWithSuccess(w, resp)
+	response.OK(w, resp)
 }
 
 func (h *DashboardHandler) GetOverviewCards(w http.ResponseWriter, r *http.Request) {
@@ -144,32 +143,31 @@ func (h *DashboardHandler) GetOverviewCards(w http.ResponseWriter, r *http.Reque
 
 	resp, err := h.service.GetOverviewCards(r.Context(), customerID)
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
-	RespondWithSuccess(w, resp)
+	response.OK(w, resp)
 }
 
 func (h *DashboardHandler) CreateOverviewCard(w http.ResponseWriter, r *http.Request) {
 	customerID := middleware.CustomerID(r.Context())
 
 	var req dtos.CreateOverviewCardRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		RespondWithError(w, http.StatusBadRequest, "Invalid request body")
+	if err := decodeJSON(r, &req); err != nil {
+		response.Error(w, r, err)
 		return
 	}
-
-	if errs := ValidateStruct(&req); len(errs) > 0 {
-		RespondWithValidationErrors(w, errs)
+	if err := validateStruct(&req); err != nil {
+		response.Error(w, r, err)
 		return
 	}
 
 	resp, err := h.service.CreateOverviewCard(r.Context(), customerID, &req)
 	if err != nil {
-		h.respondWithCreateError(w, r, err, "a card already exists at this position")
+		response.Error(w, r, err)
 		return
 	}
-	RespondWithCreated(w, resp)
+	response.Created(w, resp)
 }
 
 func (h *DashboardHandler) GetTimeseriesGraphs(w http.ResponseWriter, r *http.Request) {
@@ -177,32 +175,31 @@ func (h *DashboardHandler) GetTimeseriesGraphs(w http.ResponseWriter, r *http.Re
 
 	resp, err := h.service.GetTimeseriesGraphs(r.Context(), customerID)
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
-	RespondWithSuccess(w, resp)
+	response.OK(w, resp)
 }
 
 func (h *DashboardHandler) CreateTimeseriesGraph(w http.ResponseWriter, r *http.Request) {
 	customerID := middleware.CustomerID(r.Context())
 
 	var req dtos.CreateTimeseriesGraphRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		RespondWithError(w, http.StatusBadRequest, "Invalid request body")
+	if err := decodeJSON(r, &req); err != nil {
+		response.Error(w, r, err)
 		return
 	}
-
-	if errs := ValidateStruct(&req); len(errs) > 0 {
-		RespondWithValidationErrors(w, errs)
+	if err := validateStruct(&req); err != nil {
+		response.Error(w, r, err)
 		return
 	}
 
 	resp, err := h.service.CreateTimeseriesGraph(r.Context(), customerID, &req)
 	if err != nil {
-		h.respondWithCreateError(w, r, err, "a graph already exists at this position")
+		response.Error(w, r, err)
 		return
 	}
-	RespondWithCreated(w, resp)
+	response.Created(w, resp)
 }
 
 func (h *DashboardHandler) GetTopCostByDimensionGraphs(w http.ResponseWriter, r *http.Request) {
@@ -210,92 +207,79 @@ func (h *DashboardHandler) GetTopCostByDimensionGraphs(w http.ResponseWriter, r 
 
 	resp, err := h.service.GetTopCostByDimensionGraphs(r.Context(), customerID)
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
-	RespondWithSuccess(w, resp)
+	response.OK(w, resp)
 }
 
 func (h *DashboardHandler) CreateTopCostByDimensionGraph(w http.ResponseWriter, r *http.Request) {
 	customerID := middleware.CustomerID(r.Context())
 
 	var req dtos.CreateTopCostByDimensionGraphRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		RespondWithError(w, http.StatusBadRequest, "Invalid request body")
+	if err := decodeJSON(r, &req); err != nil {
+		response.Error(w, r, err)
 		return
 	}
-
-	if errs := ValidateStruct(&req); len(errs) > 0 {
-		RespondWithValidationErrors(w, errs)
+	if err := validateStruct(&req); err != nil {
+		response.Error(w, r, err)
 		return
 	}
 
 	resp, err := h.service.CreateTopCostByDimensionGraph(r.Context(), customerID, &req)
 	if err != nil {
-		h.respondWithCreateError(w, r, err, "a graph already exists at this position")
+		response.Error(w, r, err)
 		return
 	}
-	RespondWithCreated(w, resp)
+	response.Created(w, resp)
 }
 
 func (h *DashboardHandler) DeleteOverviewCard(w http.ResponseWriter, r *http.Request) {
 	customerID := middleware.CustomerID(r.Context())
 
-	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	id, err := pathID(r)
 	if err != nil {
-		RespondWithError(w, http.StatusBadRequest, "Invalid ID")
+		response.Error(w, r, err)
 		return
 	}
 
 	if err := h.service.DeleteOverviewCard(r.Context(), customerID, id); err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			RespondWithError(w, http.StatusNotFound, "Overview card not found")
-			return
-		}
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
-	RespondWithNoContent(w)
+	response.NoContent(w)
 }
 
 func (h *DashboardHandler) DeleteTimeseriesGraph(w http.ResponseWriter, r *http.Request) {
 	customerID := middleware.CustomerID(r.Context())
 
-	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	id, err := pathID(r)
 	if err != nil {
-		RespondWithError(w, http.StatusBadRequest, "Invalid ID")
+		response.Error(w, r, err)
 		return
 	}
 
 	if err := h.service.DeleteTimeseriesGraph(r.Context(), customerID, id); err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			RespondWithError(w, http.StatusNotFound, "Timeseries graph not found")
-			return
-		}
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
-	RespondWithNoContent(w)
+	response.NoContent(w)
 }
 
 func (h *DashboardHandler) DeleteTopCostByDimensionGraph(w http.ResponseWriter, r *http.Request) {
 	customerID := middleware.CustomerID(r.Context())
 
-	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	id, err := pathID(r)
 	if err != nil {
-		RespondWithError(w, http.StatusBadRequest, "Invalid ID")
+		response.Error(w, r, err)
 		return
 	}
 
 	if err := h.service.DeleteTopCostByDimensionGraph(r.Context(), customerID, id); err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			RespondWithError(w, http.StatusNotFound, "Top cost by dimension graph not found")
-			return
-		}
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
-	RespondWithNoContent(w)
+	response.NoContent(w)
 }
 
 func (h *DashboardHandler) GetUnpricedModels(w http.ResponseWriter, r *http.Request) {
@@ -303,26 +287,14 @@ func (h *DashboardHandler) GetUnpricedModels(w http.ResponseWriter, r *http.Requ
 
 	startDate, endDate, errs := parseDateRange(r)
 	if len(errs) > 0 {
-		RespondWithValidationErrors(w, errs)
+		response.Error(w, r, apperr.Validation(errs))
 		return
 	}
 
 	resp, err := h.service.GetUnpricedModels(r.Context(), customerID, startDate, endDate)
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
-	RespondWithSuccess(w, resp)
-}
-
-func (h *DashboardHandler) respondWithCreateError(w http.ResponseWriter, r *http.Request, err error, conflictMessage string) {
-	var validationErrs service.ValidationErrors
-	switch {
-	case errors.As(err, &validationErrs):
-		RespondWithValidationErrors(w, toValidationErrors(validationErrs))
-	case errors.Is(err, repository.ErrConflict):
-		RespondWithError(w, http.StatusConflict, conflictMessage)
-	default:
-		RespondWithInternalError(w, r, err)
-	}
+	response.OK(w, resp)
 }

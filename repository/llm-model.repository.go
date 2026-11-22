@@ -5,11 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/LLM-Meter/dashboard-backend/models"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -115,7 +113,8 @@ func (r *llmModelRepository) ListCurrent(ctx context.Context) ([]*models.LLMMode
 
 // CreateVersion closes the open version of (provider, model), if any, at m.EffectiveFrom
 // and inserts m as the new open version. Returns ErrConflict when m.EffectiveFrom is not
-// after the open version's effective_from.
+// after the open version's effective_from (as *VersionConflictError) or a concurrent
+// insert won the race.
 func (r *llmModelRepository) CreateVersion(ctx context.Context, m *models.LLMModel) (*models.LLMModel, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
@@ -137,9 +136,7 @@ func (r *llmModelRepository) CreateVersion(ctx context.Context, m *models.LLMMod
 
 	if open != nil {
 		if !m.EffectiveFrom.After(open.EffectiveFrom) {
-			return nil, &conflictError{msg: fmt.Sprintf(
-				"effective_from must be after the current version's effective_from (%s)",
-				open.EffectiveFrom.UTC().Format(time.RFC3339))}
+			return nil, &VersionConflictError{CurrentEffectiveFrom: open.EffectiveFrom}
 		}
 		if m.ProviderDisplayName == nil {
 			m.ProviderDisplayName = open.ProviderDisplayName
@@ -170,9 +167,8 @@ func (r *llmModelRepository) CreateVersion(ctx context.Context, m *models.LLMMod
 		m.BatchMultiplier, m.EffectiveFrom,
 	))
 	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			return nil, &conflictError{msg: "a price version for this model with the same effective_from already exists or was created concurrently"}
+		if isUniqueViolation(err, "") {
+			return nil, fmt.Errorf("insert version: %w", ErrConflict)
 		}
 		return nil, fmt.Errorf("failed to insert version: %w", err)
 	}

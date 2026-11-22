@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LLM-Meter/dashboard-backend/apperr"
 	"github.com/LLM-Meter/dashboard-backend/dtos"
 	"github.com/LLM-Meter/dashboard-backend/models"
 	"github.com/LLM-Meter/dashboard-backend/pricing"
@@ -15,7 +16,8 @@ import (
 )
 
 type UsageEventService interface {
-	CreateEvent(ctx context.Context, customerID int64, req *dtos.CreateUsageEventRequest) (*dtos.UsageEventResult, []FieldError, error)
+	// CreateEvent returns an apperr validation error when the event is invalid.
+	CreateEvent(ctx context.Context, customerID int64, req *dtos.CreateUsageEventRequest) (*dtos.UsageEventResult, error)
 	CreateEvents(ctx context.Context, customerID int64, raw []json.RawMessage) (*dtos.UsageEventBatchResponse, error)
 }
 
@@ -39,17 +41,17 @@ func NewUsageEventService(
 	}
 }
 
-func (s *usageEventService) CreateEvent(ctx context.Context, customerID int64, req *dtos.CreateUsageEventRequest) (*dtos.UsageEventResult, []FieldError, error) {
+func (s *usageEventService) CreateEvent(ctx context.Context, customerID int64, req *dtos.CreateUsageEventRequest) (*dtos.UsageEventResult, error) {
 	v, errs := validateUsageEvent(req, s.now())
 	if len(errs) > 0 {
-		return nil, errs, nil
+		return nil, apperr.Validation(errs)
 	}
 
 	results, err := s.store(ctx, customerID, []*validatedEvent{v})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return &results[0], nil, nil
+	return &results[0], nil
 }
 
 func (s *usageEventService) CreateEvents(ctx context.Context, customerID int64, raw []json.RawMessage) (*dtos.UsageEventBatchResponse, error) {
