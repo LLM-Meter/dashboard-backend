@@ -24,6 +24,8 @@ type Workers struct {
 	Aggregation          *AggregationWorker
 	AggregationFanout    *AggregationFanoutWorker
 	PartitionMaintenance *PartitionMaintenanceWorker
+	AlertEvaluation      *AlertEvaluationWorker
+	AlertPeriodRollover  *AlertPeriodRolloverWorker
 }
 
 // NewClient migrates River's schema and returns a client (not yet started) with every
@@ -42,6 +44,8 @@ func NewClient(ctx context.Context, pool *pgxpool.Pool, w Workers, cfg Config) (
 	river.AddWorker(workers, w.Aggregation)
 	river.AddWorker(workers, w.AggregationFanout)
 	river.AddWorker(workers, w.PartitionMaintenance)
+	river.AddWorker(workers, w.AlertEvaluation)
+	river.AddWorker(workers, w.AlertPeriodRollover)
 
 	return river.NewClient(driver, &river.Config{
 		Logger: cfg.Logger,
@@ -61,6 +65,12 @@ func NewClient(ctx context.Context, pool *pgxpool.Pool, w Workers, cfg Config) (
 				cfg.MaintenanceSchedule,
 				func() (river.JobArgs, *river.InsertOpts) { return PartitionMaintenanceArgs{}, nil },
 				nil,
+			),
+			// RunOnStart is safe: resolving ended periods is idempotent.
+			river.NewPeriodicJob(
+				DailySchedule{Hour: 0, Minute: 5},
+				func() (river.JobArgs, *river.InsertOpts) { return AlertPeriodRolloverArgs{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
 			),
 		},
 	})

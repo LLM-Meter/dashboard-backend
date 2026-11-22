@@ -178,11 +178,11 @@ func TestAggregationAndCostQueries(t *testing.T) {
 	}
 
 	aggregations := repository.NewAggregationRepository(pool)
-	if err := aggregations.AggregateCustomer(ctx, c.ID); err != nil {
+	if err := aggregations.AggregateCustomer(ctx, c.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	// A second run must not double count: the watermark has moved past these events.
-	if err := aggregations.AggregateCustomer(ctx, c.ID); err != nil {
+	if err := aggregations.AggregateCustomer(ctx, c.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 

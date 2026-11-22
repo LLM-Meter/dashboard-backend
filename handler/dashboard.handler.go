@@ -8,6 +8,7 @@ import (
 	"github.com/LLM-Meter/dashboard-backend/middleware"
 	"github.com/LLM-Meter/dashboard-backend/response"
 	"github.com/LLM-Meter/dashboard-backend/service"
+	"github.com/go-chi/chi/v5"
 )
 
 type DashboardHandler struct {
@@ -51,6 +52,17 @@ func (h *DashboardHandler) GetAggregators(w http.ResponseWriter, r *http.Request
 	customerID := middleware.CustomerID(r.Context())
 
 	resp, err := h.service.GetAggregators(r.Context(), customerID)
+	if err != nil {
+		response.Error(w, r, err)
+		return
+	}
+	response.OK(w, resp)
+}
+
+func (h *DashboardHandler) GetAggregatorValues(w http.ResponseWriter, r *http.Request) {
+	customerID := middleware.CustomerID(r.Context())
+
+	resp, err := h.service.GetAggregatorValues(r.Context(), customerID, chi.URLParam(r, "name"))
 	if err != nil {
 		response.Error(w, r, err)
 		return

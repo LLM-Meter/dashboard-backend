@@ -1,9 +1,12 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"reflect"
 	"testing"
 
+	"github.com/LLM-Meter/dashboard-backend/apperr"
 	"github.com/LLM-Meter/dashboard-backend/dtos"
 	"github.com/LLM-Meter/dashboard-backend/repository"
 )
@@ -65,6 +68,42 @@ func TestBuildDimensionTimeseriesEmpty(t *testing.T) {
 	if len(got.CostTimeseries) != 1 || len(got.CostTimeseries[0].DimensionValues) != 1 ||
 		got.CostTimeseries[0].DimensionValues[0] != (dtos.DimensionValueCost{DimensionValue: "x"}) {
 		t.Errorf("got %+v", got)
+	}
+}
+
+type fakeValueAggregators struct {
+	fakeAlertAggregators
+	values    []string
+	gotName   string
+	gotLimit  int
+	valueCall int
+}
+
+func (f *fakeValueAggregators) DimensionValues(_ context.Context, _ int64, name string, limit int) ([]string, error) {
+	f.valueCall++
+	f.gotName, f.gotLimit = name, limit
+	return f.values, nil
+}
+
+func TestGetAggregatorValues(t *testing.T) {
+	ctx := context.Background()
+	repo := &fakeValueAggregators{fakeAlertAggregators: fakeAlertAggregators{names: []string{"provider", "feature"}}, values: []string{"chat", "search"}}
+	svc := NewDashboardService(nil, nil, repo, nil, nil)
+
+	_, err := svc.GetAggregatorValues(ctx, 1, "nope")
+	if !errors.Is(err, apperr.NotFound("Dimension not found")) {
+		t.Fatalf("unknown name: err = %v, want not found Dimension not found", err)
+	}
+	if repo.valueCall != 0 {
+		t.Fatal("DimensionValues called for an unknown name")
+	}
+
+	got, err := svc.GetAggregatorValues(ctx, 1, "feature")
+	if err != nil || !reflect.DeepEqual(got.Values, []string{"chat", "search"}) {
+		t.Fatalf("feature: %+v, %v", got, err)
+	}
+	if repo.gotName != "feature" || repo.gotLimit != 500 {
+		t.Fatalf("DimensionValues(%q, %d), want (feature, 500)", repo.gotName, repo.gotLimit)
 	}
 }
 

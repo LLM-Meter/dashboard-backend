@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/LLM-Meter/dashboard-backend/apperr"
 	"github.com/LLM-Meter/dashboard-backend/dtos"
@@ -14,12 +15,17 @@ import (
 var (
 	errWidgetPositionTaken = apperr.Conflict("a widget already exists at this position")
 	errWidgetNotFound      = apperr.NotFound("Widget not found")
+	errDimensionNotFound   = apperr.NotFound("Dimension not found")
 )
+
+const maxDimensionValues = 500
 
 type DashboardService interface {
 	GetTotalCostTimeseries(ctx context.Context, customerID int64, req *dtos.TotalCostTimeseriesRequest) (*dtos.TotalCostTimeseriesResponse, error)
 	GetLLMModels(ctx context.Context, customerID int64) (*dtos.GetLLMModelsResponse, error)
 	GetAggregators(ctx context.Context, customerID int64) (*dtos.GetAggregatorsResponse, error)
+	// GetAggregatorValues lists the known values of one of the customer's aggregators.
+	GetAggregatorValues(ctx context.Context, customerID int64, name string) (*dtos.GetAggregatorValuesResponse, error)
 	GetWidgets(ctx context.Context, customerID int64) (*dtos.GetWidgetsResponse, error)
 	CreateWidget(ctx context.Context, customerID int64, req *dtos.CreateWidgetRequest) (*dtos.CreateWidgetResponse, error)
 	DeleteWidget(ctx context.Context, customerID int64, id int64) error
@@ -137,6 +143,22 @@ func (s *dashboardService) GetAggregators(ctx context.Context, customerID int64)
 		response.Aggregators[i] = *aggregator
 	}
 	return &response, nil
+}
+
+func (s *dashboardService) GetAggregatorValues(ctx context.Context, customerID int64, name string) (*dtos.GetAggregatorValuesResponse, error) {
+	aggregators, err := s.aggregatorRepository.GetAll(ctx, customerID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get aggregators: %w", err)
+	}
+	if !slices.ContainsFunc(aggregators, func(a *models.Aggregator) bool { return a.Name == name }) {
+		return nil, errDimensionNotFound
+	}
+
+	values, err := s.aggregatorRepository.DimensionValues(ctx, customerID, name, maxDimensionValues)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get aggregator values: %w", err)
+	}
+	return &dtos.GetAggregatorValuesResponse{Values: values}, nil
 }
 
 // createError maps a unique-position conflict to conflictErr and wraps anything else.

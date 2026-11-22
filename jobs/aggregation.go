@@ -19,17 +19,32 @@ type AggregationArgs struct {
 
 func (AggregationArgs) Kind() string { return "daily_cost_aggregation" }
 
-type AggregationWorker struct {
-	river.WorkerDefaults[AggregationArgs]
-	repo repository.AggregationRepository
+// AggregationListener is notified, inside the aggregation transaction, after a customer's
+// new events were aggregated. Returning an error rolls the aggregation back.
+type AggregationListener interface {
+	OnCustomerAggregated(ctx context.Context, tx pgx.Tx, customerID int64) error
 }
 
-func NewAggregationWorker(repo repository.AggregationRepository) *AggregationWorker {
-	return &AggregationWorker{repo: repo}
+type AggregationWorker struct {
+	river.WorkerDefaults[AggregationArgs]
+	repo      repository.AggregationRepository
+	listeners []AggregationListener
+}
+
+func NewAggregationWorker(repo repository.AggregationRepository, listeners ...AggregationListener) *AggregationWorker {
+	return &AggregationWorker{repo: repo, listeners: listeners}
 }
 
 func (w *AggregationWorker) Work(ctx context.Context, job *river.Job[AggregationArgs]) error {
-	return w.repo.AggregateCustomer(ctx, job.Args.CustomerID)
+	id := job.Args.CustomerID
+	return w.repo.AggregateCustomer(ctx, id, func(tx pgx.Tx) error {
+		for _, l := range w.listeners {
+			if err := l.OnCustomerAggregated(ctx, tx, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // AggregationFanoutArgs enqueues one AggregationArgs job per customer. It runs as a

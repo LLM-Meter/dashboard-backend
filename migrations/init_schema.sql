@@ -204,7 +204,55 @@ BEGIN
 END $$;
 
 -- ============================================================================
--- 8. CREATE INITIAL PARTITIONS
+-- 8. ALERT RULES TABLE
+-- ============================================================================
+-- One row per customer-defined alert rule. type picks the AlertRuleStrategy; settings
+-- holds that type's inputs (e.g. {"budget_amount": 1000, "percent": 80}) plus an optional
+-- scope {"dimension": "provider", "value": "openai"}. The application validates settings.
+CREATE TABLE IF NOT EXISTS llm_meter.alert_rules (
+    id BIGSERIAL PRIMARY KEY,
+    customer_id BIGINT NOT NULL REFERENCES llm_meter.customers(id) ON DELETE CASCADE,
+    name VARCHAR(255) NOT NULL,
+    type VARCHAR(32) NOT NULL CHECK (type IN ('budget_percent', 'spend_amount', 'cost_spike')),
+    severity VARCHAR(16) NOT NULL CHECK (severity IN ('warning', 'critical')),
+    period VARCHAR(16) NOT NULL CHECK (period IN ('day', 'week', 'month')),
+    settings JSONB NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(settings) = 'object'),
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_alert_rules_customer_id ON llm_meter.alert_rules(customer_id);
+
+-- ============================================================================
+-- 9. ALERTS TABLE
+-- ============================================================================
+-- One row per firing of a rule. A rule fires at most once per period (UNIQUE below).
+-- title, message and severity are copied from the rule when it fires.
+CREATE TABLE IF NOT EXISTS llm_meter.alerts (
+    id BIGSERIAL PRIMARY KEY,
+    customer_id BIGINT NOT NULL REFERENCES llm_meter.customers(id) ON DELETE CASCADE,
+    rule_id BIGINT NOT NULL REFERENCES llm_meter.alert_rules(id) ON DELETE CASCADE,
+    title VARCHAR(255) NOT NULL,
+    message TEXT NOT NULL,
+    severity VARCHAR(16) NOT NULL CHECK (severity IN ('warning', 'critical')),
+    status VARCHAR(16) NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
+    period_start DATE NOT NULL,
+    observed_value DOUBLE PRECISION NOT NULL,
+    threshold_value DOUBLE PRECISION NOT NULL,
+    triggered_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    resolved_at TIMESTAMP WITH TIME ZONE,
+    resolved_reason VARCHAR(32) CHECK (resolved_reason IN ('manual', 'period_ended', 'condition_cleared', 'rule_disabled')),
+    UNIQUE (rule_id, period_start),
+    CHECK ((status = 'open') = (resolved_at IS NULL)),
+    CHECK ((status = 'open') = (resolved_reason IS NULL))
+);
+
+CREATE INDEX IF NOT EXISTS idx_alerts_customer_status ON llm_meter.alerts(customer_id, status, id DESC);
+CREATE INDEX IF NOT EXISTS idx_alerts_rule_status ON llm_meter.alerts(rule_id, status);
+
+-- ============================================================================
+-- 10. CREATE INITIAL PARTITIONS
 -- ============================================================================
 
 -- Usage events partitions (previous month + current + next 2 months)
@@ -250,7 +298,7 @@ BEGIN
 END $$;
 
 -- ============================================================================
--- 9. TRIGGERS
+-- 11. TRIGGERS
 -- ============================================================================
 
 CREATE OR REPLACE FUNCTION llm_meter.update_updated_at_column()
@@ -282,5 +330,11 @@ EXECUTE FUNCTION llm_meter.update_updated_at_column();
 DROP TRIGGER IF EXISTS update_llm_model_updated_at ON llm_meter.llm_model;
 CREATE TRIGGER update_llm_model_updated_at
 BEFORE UPDATE ON llm_meter.llm_model
+FOR EACH ROW
+EXECUTE FUNCTION llm_meter.update_updated_at_column();
+
+DROP TRIGGER IF EXISTS update_alert_rules_updated_at ON llm_meter.alert_rules;
+CREATE TRIGGER update_alert_rules_updated_at
+BEFORE UPDATE ON llm_meter.alert_rules
 FOR EACH ROW
 EXECUTE FUNCTION llm_meter.update_updated_at_column();

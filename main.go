@@ -58,6 +58,8 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	costQueryRepo := repository.NewCostQueryRepository(pool)
 	aggregationRepo := repository.NewAggregationRepository(pool)
 	partitionRepo := repository.NewPartitionRepository(pool)
+	alertRuleRepo := repository.NewAlertRuleRepository(pool)
+	alertRepo := repository.NewAlertRepository(pool)
 
 	customerService := service.NewCustomerService(customerRepo)
 	pricingService := service.NewPricingService(llmModelRepo)
@@ -70,6 +72,12 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		service.NewTopCostByDimensionStrategy(costQueryRepo, aggregatorRepo),
 	)
 	dashboardService := service.NewDashboardService(widgets, dashboardWidgetRepo, aggregatorRepo, llmModelRepo, usageEventRepo)
+	alertRuleStrategies := service.NewAlertRuleStrategyRegistry(
+		service.NewBudgetPercentAlertStrategy(costQueryRepo),
+		service.NewSpendAmountAlertStrategy(costQueryRepo),
+		service.NewCostSpikeAlertStrategy(costQueryRepo),
+	)
+	alertService := service.NewAlertService(alertRuleStrategies, alertRuleRepo, alertRepo, aggregatorRepo)
 	llmModelAdminService := service.NewLLMModelAdminService(llmModelRepo, pricingService)
 	maintenanceService := service.NewPartitionMaintenanceService(partitionRepo, service.MaintenanceConfig{
 		UsageEventsRetentionMonths: cfg.Maintenance.UsageEventsRetentionMonths,
@@ -79,9 +87,11 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 
 	aggregationInterval := time.Duration(cfg.JobCreator.IntervalMinutes) * time.Minute
 	riverClient, err := jobs.NewClient(ctx, pool, jobs.Workers{
-		Aggregation:          jobs.NewAggregationWorker(aggregationRepo),
+		Aggregation:          jobs.NewAggregationWorker(aggregationRepo, jobs.NewAlertEvaluationListener(aggregationInterval)),
 		AggregationFanout:    jobs.NewAggregationFanoutWorker(aggregationWatermarkRepo, aggregationInterval),
 		PartitionMaintenance: jobs.NewPartitionMaintenanceWorker(maintenanceService),
+		AlertEvaluation:      jobs.NewAlertEvaluationWorker(alertService),
+		AlertPeriodRollover:  jobs.NewAlertPeriodRolloverWorker(alertService),
 	}, jobs.Config{
 		AggregationInterval: aggregationInterval,
 		MaintenanceSchedule: jobs.MonthlySchedule{
@@ -103,6 +113,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		router.NewCustomerRouter(handler.NewCustomerHandler(customerService), authMiddleware),
 		router.NewUsageEventRouter(handler.NewUsageEventHandler(usageEventService), authMiddleware),
 		router.NewDashboardRouter(handler.NewDashboardHandler(dashboardService), authMiddleware),
+		router.NewAlertRouter(handler.NewAlertHandler(alertService), authMiddleware),
 		router.NewAdminRouter(handler.NewAdminHandler(llmModelAdminService), adminMiddleware),
 		cfg,
 		logger,
