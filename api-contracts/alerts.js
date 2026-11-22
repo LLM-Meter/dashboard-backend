@@ -7,8 +7,11 @@
 //                    (0<x≤1000)
 //   spend_amount     amount (0<x≤1e9)                     dimension + value                     day | week | month
 //   cost_spike       percent (0<x≤10000)                  min_daily_cost (0≤x≤1e9, default 1),  omitted or day
-//                                                         dimension + value
+//                                                         baseline (day | week | month,
+//                                                         default week), dimension + value
 //
+// cost_spike compares today's cost with its baseline: day = yesterday's cost, week = average daily
+// cost of the previous 7 days, month = of the previous 30 days. Responses always include baseline.
 // Settings not listed for a type are rejected ("settings.<f> must be empty for <type> rules").
 // dimension must be one of the customer's aggregator names; value is lowercased for provider.
 //
@@ -41,7 +44,7 @@ response = {
                 "type": "cost_spike",
                 "severity": "warning",
                 "period": "day",
-                "settings": { "percent": 35, "min_daily_cost": 1, "dimension": "provider", "value": "openai" },
+                "settings": { "percent": 35, "min_daily_cost": 1, "baseline": "week", "dimension": "provider", "value": "openai" },
                 "enabled": true,
                 "created_at": "2026-11-22T13:41:00Z",
                 "updated_at": "2026-11-22T13:41:00Z",
@@ -97,6 +100,13 @@ response = {
         { "field": "settings.percent", "message": "settings.percent must be empty for spend_amount rules" }
     ]
 }
+
+// cost_spike against yesterday; an unknown baseline is
+// 400 { "field": "settings.baseline", "message": "settings.baseline must be one of: day week month" }
+request = { "name": "Daily spike over 50% vs yesterday", "type": "cost_spike", "severity": "warning", "settings": { "percent": 50, "baseline": "day" } }
+// → rule.settings = { "percent": 50, "min_daily_cost": 1, "baseline": "day" }
+// When it fires: "Today's cost $90.00 is 50% above yesterday's cost of $60.00."
+// (baseline month: "... above the 30-day daily average of $60.00.")
 
 // PUT /api/v1/alerts/rules/{id} → 200, { "rule": { ... } }  (full replace, same body as POST)
 // 400 validation, or { "error": "Invalid ID" }; 404 { "error": "Alert rule not found" }

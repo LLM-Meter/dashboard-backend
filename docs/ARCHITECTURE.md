@@ -1158,7 +1158,7 @@ is true, the system creates an **alert** for the current period. Rules and alert
 |---|---|---|---|
 | `budget_percent` | `budget_amount`, `percent` | day / week / month | spend in the period ≥ `budget_amount × percent / 100` |
 | `spend_amount` | `amount` | day / week / month | spend in the period ≥ `amount` |
-| `cost_spike` | `percent`, `min_daily_cost` (default 1) | always day | 7-day daily average > 0, today ≥ `min_daily_cost` and today ≥ average × (1 + percent/100) |
+| `cost_spike` | `percent`, `min_daily_cost` (default 1), `baseline` (default week) | always day | baseline > 0, today ≥ `min_daily_cost` and today ≥ baseline × (1 + percent/100); baseline = yesterday's cost (`day`) or the average daily cost of the previous 7 (`week`) or 30 (`month`) days |
 
 Spend comes from `daily_cost_aggregations`. Each event is counted once per tag there, so unscoped rules sum the
 `provider` rows only (every event has exactly one provider); scoped rules sum the rows of their

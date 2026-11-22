@@ -355,10 +355,19 @@ Rule types and their `settings` (unlisted settings must be empty):
 |---|---|---|---|
 | `budget_percent` | `budget_amount` (0 < x ≤ 1e9), `percent` (0 < x ≤ 1000) | `dimension` + `value` | `day`/`week`/`month` |
 | `spend_amount` | `amount` (0 < x ≤ 1e9) | `dimension` + `value` | `day`/`week`/`month` |
-| `cost_spike` | `percent` (0 < x ≤ 10000) | `min_daily_cost` (default 1), `dimension` + `value` | omit or `day` |
+| `cost_spike` | `percent` (0 < x ≤ 10000) | `min_daily_cost` (default 1), `baseline` (default `week`), `dimension` + `value` | omit or `day` |
+
+`cost_spike` compares today's cost with its `baseline`: `day` = yesterday's cost, `week` = average daily cost of
+the previous 7 days, `month` = of the previous 30 days.
 
 `dimension` must be one of your aggregator names (see `GET /api/v1/dashboard/aggregators`); without it, a rule
-watches all spend.
+watches all spend. `GET /api/v1/dashboard/aggregators/{name}/values` lists a dimension's values seen in the last
+90 days (sorted, at most 500; 404 `Dimension not found` for an unknown name):
+
+```bash
+curl http://localhost:8080/api/v1/dashboard/aggregators/feature/values -H "Authorization: Bearer YOUR_SESSION_TOKEN"
+# {"success": true, "data": {"values": ["chat", "search"]}}
+```
 
 ```bash
 # 80% of a $1,000 monthly budget
@@ -367,11 +376,18 @@ curl -X POST http://localhost:8080/api/v1/alerts/rules \
   -d '{"name": "80% of monthly budget", "type": "budget_percent", "severity": "critical", "period": "month",
        "settings": {"budget_amount": 1000, "percent": 80}}'
 
-# OpenAI daily spike over 35% (period defaults to day, min_daily_cost to 1, provider is lowercased)
+# OpenAI daily spike over 35% (period defaults to day, min_daily_cost to 1, baseline to week,
+# provider is lowercased)
 curl -X POST http://localhost:8080/api/v1/alerts/rules \
   -H "Authorization: Bearer YOUR_SESSION_TOKEN" -H "Content-Type: application/json" \
   -d '{"name": "OpenAI daily spike over 35%", "type": "cost_spike", "severity": "warning",
        "settings": {"percent": 35, "dimension": "provider", "value": "OpenAI"}}'
+
+# Spike of 50% over yesterday's cost
+curl -X POST http://localhost:8080/api/v1/alerts/rules \
+  -H "Authorization: Bearer YOUR_SESSION_TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "Daily spike over 50% vs yesterday", "type": "cost_spike", "severity": "warning",
+       "settings": {"percent": 50, "baseline": "day"}}'
 
 # Disable a rule (PUT is a full replace; this also resolves its open alerts with reason rule_disabled)
 curl -X PUT http://localhost:8080/api/v1/alerts/rules/7 \

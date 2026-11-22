@@ -106,11 +106,17 @@ request POST "$API/alerts/rules" '{"name": "OpenAI daily spike over 35%", "type"
 expect "cost_spike → 201" "$STATUS" "201"
 SPIKE_ID=$(echo "$BODY" | jq -r '.data.rule.id')
 expect "spike period defaults to day" "$(echo "$BODY" | jq -r '.data.rule.period')" "day"
-expect "spike settings normalized" "$(echo "$BODY" | jq -c '.data.rule.settings')" '{"percent":35,"min_daily_cost":1,"dimension":"provider","value":"openai"}'
+expect "spike settings normalized" "$(echo "$BODY" | jq -c '.data.rule.settings')" '{"percent":35,"min_daily_cost":1,"baseline":"week","dimension":"provider","value":"openai"}'
+
+request POST "$API/alerts/rules" '{"name": "Daily spike over 50% vs yesterday", "type": "cost_spike", "severity": "warning",
+  "settings": {"percent": 50, "baseline": "day"}}' "${SESSION[@]}"
+expect "cost_spike baseline day → 201" "$STATUS" "201"
+SPIKE_DAY_ID=$(echo "$BODY" | jq -r '.data.rule.id')
+expect "spike baseline day kept" "$(echo "$BODY" | jq -c '.data.rule.settings')" '{"percent":50,"min_daily_cost":1,"baseline":"day"}'
 
 request GET "$API/alerts/rules" "" "${SESSION[@]}"
-expect "list rules count" "$(echo "$BODY" | jq '.data.rules | length')" "3"
-expect "list ordered by id" "$(echo "$BODY" | jq -c '[.data.rules[].id]')" "[$BUDGET_ID,$SPEND_ID,$SPIKE_ID]"
+expect "list rules count" "$(echo "$BODY" | jq '.data.rules | length')" "4"
+expect "list ordered by id" "$(echo "$BODY" | jq -c '[.data.rules[].id]')" "[$BUDGET_ID,$SPEND_ID,$SPIKE_ID,$SPIKE_DAY_ID]"
 
 step "4. Validation"
 request POST "$API/alerts/rules" '{"name": " ", "type": "spend_amount", "severity": "high", "settings": {"percent": 5}}' "${SESSION[@]}"
@@ -131,6 +137,12 @@ expect "unknown dimension" "$(echo "$BODY" | jq -r '.errors[0].message')" "setti
 
 request POST "$API/alerts/rules" '{"name": "x", "type": "cost_spike", "severity": "warning", "period": "week", "settings": {"percent": 5}}' "${SESSION[@]}"
 expect "spike period" "$(echo "$BODY" | jq -r '.errors[0].message')" "Period must be empty or day for cost_spike rules"
+
+request POST "$API/alerts/rules" '{"name": "x", "type": "cost_spike", "severity": "warning", "settings": {"percent": 5, "baseline": "year"}}' "${SESSION[@]}"
+expect "spike baseline" "$(echo "$BODY" | jq -c '.errors')" '[{"field":"settings.baseline","message":"settings.baseline must be one of: day week month"}]'
+
+request POST "$API/alerts/rules" '{"name": "x", "type": "spend_amount", "severity": "warning", "period": "day", "settings": {"amount": 5, "baseline": "week"}}' "${SESSION[@]}"
+expect "baseline on spend_amount" "$(echo "$BODY" | jq -r '.errors[0].message')" "settings.baseline must be empty for spend_amount rules"
 
 request POST "$API/alerts/rules" '{"name": ' "${SESSION[@]}"
 expect "malformed JSON → 400" "$STATUS" "400"
@@ -205,6 +217,13 @@ expect "limit alert severity" "$(echo "$LIMIT_ALERT" | jq -r '.severity')" "crit
 expect "limit alert period_start" "$(echo "$LIMIT_ALERT" | jq -r '.period_start')" "$(date -u +%Y-%m-01)"
 expect "scoped alert message" "$(echo "$SCOPED_ALERT" | jq -r '.message')" "Spent \$3.00 of \$4.00 monthly budget (75%). Scope: feature = search."
 expect "scoped alert threshold" "$(echo "$SCOPED_ALERT" | jq -r '.threshold_value')" "2"
+
+request GET "$API/dashboard/aggregators/feature/values" "" "${SESSION[@]}"
+expect "dimension values → 200" "$STATUS" "200"
+expect "feature values from aggregated events" "$(echo "$BODY" | jq -c '.data.values')" '["search"]'
+request GET "$API/dashboard/aggregators/nope/values" "" "${SESSION[@]}"
+expect "unknown dimension values → 404" "$STATUS" "404"
+expect "unknown dimension message" "$(echo "$BODY" | jq -r '.error')" "Dimension not found"
 
 if sql "SELECT 1" >/dev/null 2>&1; then
   expect "alert_evaluation job completed for this customer" \

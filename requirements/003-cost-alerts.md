@@ -47,9 +47,11 @@ system creates when a rule fires and updates when they resolve.
 |---|---|---|---|---|---|
 | `budget_percent` | `budget_amount` (USD), `percent` | `day`/`week`/`month` (required) | spend in current period ≥ `budget_amount × percent / 100` | spend in period | `budget_amount × percent / 100` |
 | `spend_amount` | `amount` (USD) | `day`/`week`/`month` (required) | spend in current period ≥ `amount` | spend in period | `amount` |
-| `cost_spike` | `percent`, `min_daily_cost` (USD, optional, default `1`) | always `day` (request may omit it or send `"day"`) | `baseline > 0` AND `today ≥ min_daily_cost` AND `today ≥ baseline × (1 + percent/100)` | today's cost | `baseline × (1 + percent/100)` |
+| `cost_spike` | `percent`, `min_daily_cost` (USD, optional, default `1`), `baseline` (`day`/`week`/`month`, optional, default `week`) | always `day` (request may omit it or send `"day"`) | `baseline > 0` AND `today ≥ min_daily_cost` AND `today ≥ baseline × (1 + percent/100)` | today's cost | `baseline × (1 + percent/100)` |
 
-- `baseline` = (sum of cost over the 7 UTC days before today) / 7. Days without data count as 0.
+- `baseline` (the value) depends on the `baseline` setting (§8.1): `day` = yesterday's cost; `week` = (sum of cost
+  over the 7 UTC days before today) / 7; `month` = (sum over the 30 UTC days before today) / 30. Days without data
+  count as 0. Rules stored without the setting behave as `week`.
 - "today" is the UTC date at evaluation time; today's cost is partial (only what has been aggregated so far). That is
   intended: the rule fires as soon as the partial day already exceeds the threshold.
 - Every type also accepts the optional scope settings `dimension` + `value` (both or neither).
@@ -210,6 +212,7 @@ type (
 	AlertPeriod         string
 	AlertStatus         string
 	AlertResolvedReason string
+	AlertBaseline       string
 )
 
 const (
@@ -231,16 +234,21 @@ const (
 	AlertResolvedPeriodEnded      AlertResolvedReason = "period_ended"
 	AlertResolvedConditionCleared AlertResolvedReason = "condition_cleared"
 	AlertResolvedRuleDisabled     AlertResolvedReason = "rule_disabled"
+
+	AlertBaselineDay   AlertBaseline = "day"
+	AlertBaselineWeek  AlertBaseline = "week"
+	AlertBaselineMonth AlertBaseline = "month"
 )
 
 // AlertRuleSettings are a rule's inputs. Which fields apply depends on the rule type.
 type AlertRuleSettings struct {
-	BudgetAmount *float64 `json:"budget_amount,omitempty"`
-	Percent      *float64 `json:"percent,omitempty"`
-	Amount       *float64 `json:"amount,omitempty"`
-	MinDailyCost *float64 `json:"min_daily_cost,omitempty"`
-	Dimension    string   `json:"dimension,omitempty"`
-	Value        string   `json:"value,omitempty"`
+	BudgetAmount *float64      `json:"budget_amount,omitempty"`
+	Percent      *float64      `json:"percent,omitempty"`
+	Amount       *float64      `json:"amount,omitempty"`
+	MinDailyCost *float64      `json:"min_daily_cost,omitempty"`
+	Baseline     AlertBaseline `json:"baseline,omitempty"`
+	Dimension    string        `json:"dimension,omitempty"`
+	Value        string        `json:"value,omitempty"`
 }
 
 type AlertRule struct {
@@ -450,7 +458,6 @@ const (
 	maxAlertRules        = 50
 	maxScopeDimensionLen = 64
 	maxScopeValueLen     = 256
-	spikeBaselineDays    = 7
 )
 
 func periodStart(p models.AlertPeriod, now time.Time) time.Time // §1.3, returns UTC midnight
@@ -469,9 +476,10 @@ Validation helpers (messages are part of the API contract, use them verbatim; `<
 - `min_daily_cost < 0`: `settings.min_daily_cost must be at least 0`
 - amount above `maxAlertAmount` (applies to `budget_amount`, `amount`, `min_daily_cost`):
   `settings.<field> must be at most 1000000000`
-- unused setting set (strict, like widgets): `settings.<field> must be empty for <type> rules`
+- unused setting set (strict, like widgets; includes a non-empty `baseline` on budget_percent/spend_amount):
+  `settings.<field> must be empty for <type> rules`
 - All errors for one request are collected and returned together; field names are `settings.budget_amount`,
-  `settings.percent`, `settings.amount`, `settings.min_daily_cost`, `Period`.
+  `settings.percent`, `settings.amount`, `settings.min_daily_cost`, `settings.baseline`, `Period`.
 
 #### `service/budget_percent_alert_strategy.go`
 
@@ -497,12 +505,17 @@ Validation helpers (messages are part of the API contract, use them verbatim; `<
 
 - Validate: period `""` or `"day"` → normalized to `day`; anything else → `Period must be empty or day for cost_spike
   rules`. `percent` required, > 0, ≤ 10000 (`settings.percent must be at most 10000`). `min_daily_cost` optional,
-  ≥ 0, ≤ 1e9, default `1` when nil (store the default in settings). `budget_amount`, `amount` must be empty.
-- Evaluate: `today := date(now)`; `todayCost := SumCost(today, today)`;
-  `baseline := SumCost(today-7, today-1) / 7`; `threshold := baseline * (1 + percent/100)`;
+  ≥ 0, ≤ 1e9, default `1` when nil (store the default in settings). `baseline` trimmed; empty → `week` (stored, so
+  responses always include it); else one of day/week/month → `settings.baseline must be one of: day week month`.
+  `budget_amount`, `amount` must be empty.
+- Evaluate: `days` = 1 / 7 / 30 for baseline day / week / month (empty, from rules stored before §8.1, = week);
+  `today := date(now)`; `todayCost := SumCost(today, today)`;
+  `baseline := SumCost(today-days, today-1) / days`; `threshold := baseline * (1 + percent/100)`;
   `Triggered = baseline > 0 && todayCost >= minDailyCost && todayCost >= threshold`;
   `Observed = todayCost`, `Threshold = threshold`, `PeriodStart = dateString(today)`.
-- Message (when baseline > 0): `fmt.Sprintf("Today's cost %s is %.0f%% above the 7-day daily average of %s.", formatUSD(todayCost), (todayCost/baseline-1)*100, formatUSD(baseline)) + scopeSuffix(settings)`
+- Message (when baseline > 0): `fmt.Sprintf("Today's cost %s is %.0f%% %s.", formatUSD(todayCost), (todayCost/baseline-1)*100, phrase) + scopeSuffix(settings)`
+  with `phrase` = `above yesterday's cost of $X` (day), `above the 7-day daily average of $X` (week),
+  `above the 30-day daily average of $X` (month), `$X = formatUSD(baseline)`
   → `Today's cost $85.20 is 42% above the 7-day daily average of $60.00.`
 
 ### 4.5 DTOs — `dtos/alert.dto.go` (new)
@@ -807,10 +820,13 @@ not positive integers → 400 `Invalid ID`.
 |---|---|---|
 | `budget_percent` | `budget_amount` (0 < x ≤ 1e9), `percent` (0 < x ≤ 1000) | `dimension` + `value` |
 | `spend_amount` | `amount` (0 < x ≤ 1e9) | `dimension` + `value` |
-| `cost_spike` | `percent` (0 < x ≤ 10000) | `min_daily_cost` (0 ≤ x ≤ 1e9, default 1), `dimension` + `value` |
+| `cost_spike` | `percent` (0 < x ≤ 10000) | `min_daily_cost` (0 ≤ x ≤ 1e9, default 1), `baseline` (`day` \| `week` \| `month`, default `week`, always present in responses), `dimension` + `value` |
 
 `dimension` must be one of the customer's aggregator names (same list as `GET /dashboard/aggregators`, which includes
-`provider` and `model`); `value` is free text ≤ 256 chars (lowercased when `dimension` is `provider`).
+`provider` and `model`); `value` is free text ≤ 256 chars (lowercased when `dimension` is `provider`). The UI offers
+values from `GET /dashboard/aggregators/{name}/values` (§8.2): 200 `{"values": string[]}` sorted ascending (values
+seen in the last 90 UTC days plus the aggregator's `possible_values`, max 500, `[]` when none); 404
+`Dimension not found` when `name` is not one of the customer's aggregators.
 
 `Alert`
 | Field | Type | Notes |
@@ -878,6 +894,7 @@ Complete list of validation messages (field → message), verbatim:
 | `settings.<budget_amount\|amount\|min_daily_cost>` | `settings.<f> must be at most 1000000000` |
 | `settings.percent` | `settings.percent must be at most 1000` (budget_percent) · `settings.percent must be at most 10000` (cost_spike) |
 | `settings.min_daily_cost` | `settings.min_daily_cost must be at least 0` |
+| `settings.baseline` | `settings.baseline must be one of: day week month` (cost_spike) |
 | any unused `settings.<f>` | `settings.<f> must be empty for <type> rules` |
 | `settings.dimension` | `settings.dimension is required when settings.value is set` · `settings.dimension must be at most 64 characters` · `settings.dimension must be one of: <sorted names>` |
 | `settings.value` | `settings.value is required when settings.dimension is set` · `settings.value must be at most 256 characters` |
@@ -897,7 +914,7 @@ POST /api/v1/alerts/rules
   "has_open_alert": true, "last_triggered_at": "2026-11-22T13:40:00Z"}}}
 ```
 
-Create (scoped spike, period omitted → stored as `day`, `min_daily_cost` defaulted, provider lowercased):
+Create (scoped spike, period omitted → stored as `day`, `min_daily_cost` and `baseline` defaulted, provider lowercased):
 ```http
 POST /api/v1/alerts/rules
 {"name": "OpenAI daily spike over 35%", "type": "cost_spike", "severity": "warning",
@@ -906,9 +923,13 @@ POST /api/v1/alerts/rules
 ```json
 201 {"success": true, "data": {"rule": {"id": 8, "name": "OpenAI daily spike over 35%", "type": "cost_spike",
   "severity": "warning", "period": "day",
-  "settings": {"percent": 35, "min_daily_cost": 1, "dimension": "provider", "value": "openai"},
+  "settings": {"percent": 35, "min_daily_cost": 1, "baseline": "week", "dimension": "provider", "value": "openai"},
   "enabled": true, "created_at": "...", "updated_at": "...", "has_open_alert": false, "last_triggered_at": null}}}
 ```
+
+Create (spike against yesterday): `"settings": {"percent": 50, "baseline": "day"}` → stored as
+`{"percent": 50, "min_daily_cost": 1, "baseline": "day"}`; when it fires the message reads
+`Today's cost $90.00 is 50% above yesterday's cost of $60.00.`
 
 Validation errors (struct tags first, service checks once tags pass):
 ```http
@@ -976,14 +997,19 @@ Again → `409 {"success": false, "error": "Alert is already resolved"}`. Anothe
 
 Unit — `service/alert_rule_strategy_test.go` (fake `alertCostReader` that records calls and returns canned sums):
 - Validation table per type, asserting exact field/message lists: missing required, `<= 0`, above max, unused
-  setting, bad period, spike period `""`→`day`, spike `"week"` → error, `min_daily_cost` default 1.
+  setting, bad period, spike period `""`→`day`, spike `"week"` → error, `min_daily_cost` default 1, spike `baseline`
+  default `week` / trimmed / invalid value, `baseline` on budget_percent/spend_amount → `must be empty`.
 - `periodStart`: `2026-11-22T13:40Z` → day `2026-11-22`, week `2026-11-16`, month `2026-11-01`; Monday
   `2026-11-16T00:00Z` → week `2026-11-16`.
 - budget_percent: spent 799.99 of 1000@80 → not triggered; 800 → triggered; message exact string; scoped rule
   calls `SumCost` with `("feature", &"search")`, unscoped with `("provider", nil)`.
 - spend_amount: threshold equality fires; message exact.
 - cost_spike: baseline 0 → not triggered; today below `min_daily_cost` → not triggered; today ≥ threshold →
-  triggered with exact message; baseline query range is `today-7 .. today-1`.
+  triggered with exact message; baseline query range is `today-7 .. today-1`. Per baseline (day/week/month/empty):
+  range `today-1|7|30 .. today-1`, divisor 1/7/30 and exact message.
+
+Unit — `service/dashboard.service_test.go`: `GetAggregatorValues` unknown name → `Dimension not found` (404) without
+querying values; known name passes `limit = 500` through.
 
 Unit — `service/alert.service_test.go` (in-memory fakes for both repos, aggregator repo, stub strategy):
 - First evaluation creates one alert; second evaluation same period creates none.
@@ -1012,8 +1038,14 @@ Integration (`//go:build integration`, reuse `pool`, `newCustomer`, `insertEvent
 - `Summary` counts.
 - Migration: running `init_schema.sql` twice on the same DB succeeds (extend the existing idempotency test if present).
 
-E2E — `tests/test_alerts.sh` (same style as `tests/test_pricing.sh`): register/login, create each rule type, list,
-update (disable), invalid body → 400 with expected messages, list alerts (`status=open`), summary keys present,
+Integration — `repository/aggregator_integration_test.go`: `DimensionValues` unions aggregated values (day 89 back
+included, day 90 excluded) with `possible_values` (empty strings dropped), sorted, de-duplicated, other customer
+excluded, `limit` applied, unknown name → `[]`.
+
+E2E — `tests/test_alerts.sh` (same style as `tests/test_pricing.sh`): register/login, create each rule type (spike
+settings include `"baseline":"week"`; plus one `baseline: "day"` spike), list, update (disable), invalid body → 400
+with expected messages (incl. bad `baseline`, `baseline` on spend_amount), list alerts (`status=open`), summary keys
+present, `GET /dashboard/aggregators/feature/values` → `["search"]` once aggregated and `.../nope/values` → 404,
 resolve unknown id → 404, delete rule → 204, delete again → 404.
 
 ### 4.11 Docs
@@ -1279,3 +1311,137 @@ can be added without touching aggregation.
   against a migrated dev DB (`make migrate`).
 - Frontend PR: §5 complete, build + lint pass, manual check in §5.8 done; screenshots of the Alerts tab, Rules tab
   and Rule dialog in the PR description.
+
+---
+
+## 8. Revision 1 — fixes after the UI end-to-end test (overrides §1–§5 where they conflict)
+
+Same branches and PRs as before (backend `feat/cost-alerts` → PR #7, frontend `feat/cost-alerts` → PR #5). Add new
+commits; do not rewrite history. Update the earlier sections of this file that §8 changes (tables, examples,
+messages) so the file stays consistent, and keep this section as the changelog.
+
+### 8.1 Cost spike baseline is configurable (backend + frontend)
+
+New `cost_spike` setting `baseline`: `"day"` | `"week"` | `"month"`, default `"week"` (the old behaviour).
+
+| `baseline` | Baseline value | Days summed | Message phrase |
+|---|---|---|---|
+| `day` | yesterday's cost | `today-1 .. today-1`, ÷ 1 | `above yesterday's cost of $60.00` |
+| `week` | average daily cost of the previous 7 days | `today-7 .. today-1`, ÷ 7 | `above the 7-day daily average of $60.00` |
+| `month` | average daily cost of the previous 30 days | `today-30 .. today-1`, ÷ 30 | `above the 30-day daily average of $60.00` |
+
+Days without data count as 0. Everything else in §1.1 is unchanged (fires when `baseline > 0 && today ≥ min_daily_cost
+&& today ≥ baseline × (1 + percent/100)`; period stays `day`).
+
+Backend:
+- `models.AlertRuleSettings` gets `Baseline string \`json:"baseline,omitempty"\``. Add `models.AlertBaseline` type
+  with constants `AlertBaselineDay/Week/Month` if it reads better; the JSON value is the string.
+- `CostSpikeAlertStrategy.Validate`: trim; empty → `"week"` (stored, so responses always include it for spike rules);
+  else must be one of day/week/month → field `settings.baseline`, message
+  `settings.baseline must be one of: day week month`.
+- Other types: non-empty `baseline` → `settings.baseline must be empty for <type> rules`.
+- `Evaluate`: days := 1/7/30; `baseline := SumCost(today-days, today-1) / days`. Rules stored before this change have
+  no `baseline` key → treat empty as `week`.
+- Message: `fmt.Sprintf("Today's cost %s is %.0f%% %s.", formatUSD(todayCost), (todayCost/baseline-1)*100, phrase) + scopeSuffix(settings)`
+  where `phrase` is the table's phrase with `formatUSD(baseline)`.
+- Tests: validation (default week, invalid value, unused on other types), each baseline's SumCost range and divisor,
+  each message. Update `tests/test_alerts.sh` (spike settings now include `"baseline":"week"`) and add one
+  `baseline: "day"` create assertion. Update §4.9 and `api-contracts/alerts.js` and `docs/API_QUICKSTART.md`.
+
+Frontend:
+- `AlertRuleSettings.baseline?: "day" | "week" | "month"`; `RuleFormValues.baseline` (default `"week"`).
+- Rule dialog, cost_spike fields: add a `Select` labelled **"Compare with"**, options `Yesterday` (day),
+  `Last 7 days average` (week, default), `Last 30 days average` (month). Rename the percent field label to
+  **"Increase over baseline"**.
+- Copy per baseline (replace the cost_spike row of §5.4):
+
+| baseline | description (radio card, unchanged) | preview | summary |
+|---|---|---|---|
+| day | Alert when today's cost jumps above a baseline | `Fires when today's cost is 50% above yesterday's cost (ignored below $1.00/day).` | `Today ≥ yesterday + 50% (min $1.00/day)` |
+| week | 〃 | `… 50% above the 7-day daily average …` | `Today ≥ 7-day avg + 50% (min $1.00/day)` |
+| month | 〃 | `… 50% above the 30-day daily average …` | `Today ≥ 30-day avg + 50% (min $1.00/day)` |
+
+  The radio card description changes to `Alert when today's cost jumps above a baseline`. `defaultName` stays
+  `Daily cost spike over 50%`. `fromRule` reads `baseline ?? "week"`.
+
+### 8.2 Dimension values endpoint (backend)
+
+`GET /api/v1/dashboard/aggregators/{name}/values` (session auth, in `router/dashboard.router.go`, handler
+`GetAggregatorValues` in `handler/dashboard.handler.go`, service method `GetAggregatorValues(ctx, customerID, name)`
+on `DashboardService`).
+
+- `{name}` must be one of the customer's aggregator names (`aggregatorRepository.GetAll`), else 404
+  `{"success": false, "error": "Dimension not found"}` (`apperr.NotFound("Dimension not found")`).
+- Response 200: `{"success": true, "data": {"values": ["chat", "search"]}}`. Never null (`[]` when none).
+- Values = union of (a) distinct `aggregator_value` in `llm_meter.daily_cost_aggregations` for the customer and
+  `aggregator_name = name` over the last 90 days (UTC, `date >= CURRENT_DATE - 89`), and (b) the aggregator's
+  `possible_values` array (may be NULL). Sorted ascending, de-duplicated, max 500 values. New repository method on
+  `CostQueryRepository` or `AggregatorRepository` (pick one and say which in the PR): `DimensionValues(ctx,
+  customerID, name string, limit int) ([]string, error)` doing both in one SQL:
+  ```sql
+  SELECT v FROM (
+    SELECT ca.aggregator_value AS v FROM llm_meter.daily_cost_aggregations ca
+    WHERE ca.customer_id = $1 AND ca.aggregator_name = $2 AND ca.date >= CURRENT_DATE - 89
+    UNION
+    SELECT unnest(a.possible_values) FROM llm_meter.aggregators a WHERE a.customer_id = $1 AND a.name = $2
+  ) s WHERE v IS NOT NULL AND v <> '' ORDER BY v LIMIT $3
+  ```
+- Tests: integration test for the repo method (values from aggregations + possible_values, other customer excluded,
+  sorted); service/handler test for unknown name → 404; e2e script: after step 1's event,
+  `GET /dashboard/aggregators/feature/values` → `["search"]`, `GET /dashboard/aggregators/nope/values` → 404.
+- Docs: add to `docs/API_QUICKSTART.md` and a new `api-contracts/get-aggregator-values.js` (same style as
+  `get-aggregators.js`).
+- Implemented: `DimensionValues` lives on `AggregatorRepository` (the dashboard service already depends on it). The
+  90-day cutoff is `(NOW() AT TIME ZONE 'UTC')::date - 89` rather than `CURRENT_DATE - 89`, because `CURRENT_DATE`
+  follows the session time zone. Ingestion never writes `possible_values`, so the e2e check for `["search"]` runs
+  after step 6's wait for aggregation, not right after step 1.
+
+### 8.3 Scope dimension list = what the backend accepts (frontend)
+
+- The Rule dialog's dimension `Select` lists **only** `GET /dashboard/aggregators` results (via `useAggregators`), never
+  the hard-coded `BUILT_IN_DIMENSIONS` from `useWidgetOptions` (that fallback stays for widgets; do not change widget
+  behaviour). Order: `provider`, `model`, then the rest alphabetically by label.
+- When the customer has no aggregators yet: the "Only part of it" radio is disabled with helper text
+  `Send your first usage event to filter by provider, model or your own dimensions.`
+- Refetch aggregators when the dialog opens (it already does; keep it).
+
+### 8.4 Human labels for dimensions (frontend)
+
+- New helper `dimensionLabel(aggregator | name)` in `src/lib/format.ts` (or `src/alerts/`): use `display_name` when
+  set; else `provider` → `Provider`, `model` → `Model`; else the name with `_`/`-` replaced by spaces and the first
+  letter upper-cased (`feature` → `Feature`, `cost_center` → `Cost center`).
+- Use it everywhere the alerts UI shows a dimension: dropdown items, `defaultName` / `preview` / `summary`
+  (`· Feature: search`, `Only Feature = search.`). Rule names already saved are not rewritten.
+- Backend alert messages keep the raw key (`Scope: feature = search.`); no backend change.
+
+### 8.5 Value picker is a dropdown backed by the API (frontend)
+
+- New hook `useAggregatorValues(name: string | undefined)` in `src/hooks/useDashboardData.ts`:
+  `GET /dashboard/aggregators/{name}/values`, `enabled: !!name`, query key `queryKeys.aggregatorValues(name)` (add
+  to `queryKeys.ts`: `aggregatorValues: (name: string) => ["aggregatorValues", name] as const`).
+- Replace the Value `Input` + `<datalist>` with a combobox (shadcn `Popover` + `Command`, both already in
+  `src/components/ui/`): trigger button shows the selected value or placeholder `Select value`; popover has a search
+  box (`Search or type a value…`), the API values as items, loading row `Loading values…`, empty row
+  `No values seen in the last 90 days`. When the typed text is non-empty and not an exact match, show a last item
+  `Use "<text>"` so users can alert on a value that hasn't appeared yet. Changing the dimension clears the value.
+- For `provider`, the API values are used too (drop the special `providers` source in the dialog).
+
+### 8.6 Alert list refreshes immediately after rule changes (frontend)
+
+Cause: mutations call `invalidateQueries` on `queryKeys.alertsAll`, but while the Rules tab is shown the alert list
+query is inactive, so it only refetches when the Alerts tab mounts and shows cached data first.
+
+- In `useInvalidateAlerts` (`src/hooks/useAlerts.ts`), invalidate the alert list with
+  `{ queryKey: queryKeys.alertsAll, refetchType: "all" }` so inactive cached lists refetch right away, and return the
+  `Promise.all` of the three invalidations from `onSuccess` so the mutation stays pending until fresh data is in
+  (the dialog's submit spinner covers it).
+- Verify in the browser that switching Rules → Alerts right after an edit never shows the cleared alert.
+
+### 8.7 Verification for revision 1
+
+- Backend: `go build ./...`, `go vet ./...`, `go test ./...`, `go vet -tags integration ./...`,
+  `make test-integration`, `tests/test_alerts.sh` against the dev stack on :8080 (it runs this branch; the server is
+  started from `/Users/souravdas/Desktop/LLM-Meter/dashboard-backend` with air inside docker, so saved changes reload
+  automatically — do not restart containers).
+- Frontend: `npx tsc --noEmit -p tsconfig.app.json`, `npm run build`, `npm run lint` (no new findings). The Vite
+  dev server on :5173 runs this checkout and hot-reloads; do not restart it.
