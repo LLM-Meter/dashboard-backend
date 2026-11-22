@@ -25,11 +25,7 @@ func NewUsageEventHandler(service service.UsageEventService) *UsageEventHandler 
 }
 
 func (h *UsageEventHandler) CreateEvent(w http.ResponseWriter, r *http.Request) {
-	customerID, ok := middleware.GetCustomerID(r.Context())
-	if !ok {
-		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
+	customerID := middleware.CustomerID(r.Context())
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxEventBodyBytes)
 	var req dtos.CreateUsageEventRequest
@@ -52,11 +48,7 @@ func (h *UsageEventHandler) CreateEvent(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *UsageEventHandler) CreateEventsBatch(w http.ResponseWriter, r *http.Request) {
-	customerID, ok := middleware.GetCustomerID(r.Context())
-	if !ok {
-		RespondWithError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
+	customerID := middleware.CustomerID(r.Context())
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxBatchBodyBytes)
 	var req dtos.CreateUsageEventBatchRequest

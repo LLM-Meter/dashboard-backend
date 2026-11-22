@@ -20,7 +20,7 @@ func NewDashboardRouter(handler *handler.DashboardHandler, authMiddleware *middl
 
 func (dr *DashboardRouter) Routes() chi.Router {
 	r := chi.NewRouter()
-	r.Use(dr.authMiddleware.Authenticate)
+	r.Use(dr.authMiddleware.RequireSession)
 
 	r.Post("/cost-overview", dr.handler.GetCostOverview)
 	r.Get("/total-cost-timeseries", dr.handler.GetTotalCostTimeseries)

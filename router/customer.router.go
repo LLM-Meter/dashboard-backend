@@ -20,16 +20,12 @@ func NewCustomerRouter(handler *handler.CustomerHandler, authMiddleware *middlew
 
 func (cr *CustomerRouter) Routes() chi.Router {
 	r := chi.NewRouter()
+	r.Use(cr.authMiddleware.RequireSession)
 
-	r.Post("/register", cr.handler.Register)
-
-	r.Group(func(r chi.Router) {
-		r.Use(cr.authMiddleware.Authenticate)
-
-		r.Get("/me", cr.handler.GetMe)
-		r.Put("/me", cr.handler.Update)
-		r.Post("/regenerate-key", cr.handler.RegenerateAPIKey)
-	})
+	r.Get("/me", cr.handler.GetMe)
+	r.Put("/me", cr.handler.Update)
+	r.Post("/me/api-key", cr.handler.CreateAPIKey)
+	r.Post("/me/api-key/rotate", cr.handler.RotateAPIKey)
 
 	return r
 }

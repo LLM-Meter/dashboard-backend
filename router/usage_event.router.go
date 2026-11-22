@@ -20,7 +20,7 @@ func NewUsageEventRouter(handler *handler.UsageEventHandler, authMiddleware *mid
 
 func (ur *UsageEventRouter) Routes() chi.Router {
 	r := chi.NewRouter()
-	r.Use(ur.authMiddleware.Authenticate)
+	r.Use(ur.authMiddleware.RequireAPIKey)
 
 	r.Post("/", ur.handler.CreateEvent)
 	r.Post("/batch", ur.handler.CreateEventsBatch)
