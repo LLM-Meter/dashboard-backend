@@ -7,13 +7,20 @@ import (
 	"math"
 	"sort"
 	"strings"
-	"sync"
-	"time"
 
+	"github.com/LLM-Meter/dashboard-backend/apperr"
 	"github.com/LLM-Meter/dashboard-backend/dtos"
 	"github.com/LLM-Meter/dashboard-backend/models"
 	"github.com/LLM-Meter/dashboard-backend/repository"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/sync/errgroup"
+)
+
+var (
+	errCardPositionTaken       = apperr.Conflict("a card already exists at this position")
+	errGraphPositionTaken      = apperr.Conflict("a graph already exists at this position")
+	errOverviewCardNotFound    = apperr.NotFound("Overview card not found")
+	errTimeseriesGraphNotFound = apperr.NotFound("Timeseries graph not found")
+	errTopCostGraphNotFound    = apperr.NotFound("Top cost by dimension graph not found")
 )
 
 type DashboardService interface {
@@ -36,7 +43,7 @@ type DashboardService interface {
 }
 
 type dashboardService struct {
-	db                                *pgxpool.Pool
+	costQueryRepository               repository.CostQueryRepository
 	aggregatorRepository              repository.AggregatorRepository
 	llmModelRepository                repository.LLMModelRepository
 	overviewCardRepository            repository.OverviewCardRepository
@@ -45,7 +52,8 @@ type dashboardService struct {
 	usageEventRepository              repository.UsageEventRepository
 }
 
-func NewDashboardService(db *pgxpool.Pool,
+func NewDashboardService(
+	costQueryRepository repository.CostQueryRepository,
 	aggregatorRepository repository.AggregatorRepository,
 	llmModelRepository repository.LLMModelRepository,
 	overviewCardRepository repository.OverviewCardRepository,
@@ -54,7 +62,7 @@ func NewDashboardService(db *pgxpool.Pool,
 	usageEventRepository repository.UsageEventRepository,
 ) DashboardService {
 	return &dashboardService{
-		db:                                db,
+		costQueryRepository:               costQueryRepository,
 		aggregatorRepository:              aggregatorRepository,
 		llmModelRepository:                llmModelRepository,
 		overviewCardRepository:            overviewCardRepository,
@@ -65,256 +73,70 @@ func NewDashboardService(db *pgxpool.Pool,
 }
 
 func (s *dashboardService) GetCostOverview(ctx context.Context, customerID int64, req *dtos.CostOverviewRequest) (*dtos.CostOverviewResponse, error) {
-	n := len(req.Cards)
-	cards := make([]dtos.CostOverviewCardResponse, n)
-	errsCh := make(chan error, n)
-	var wg sync.WaitGroup
+	cards := make([]dtos.CostOverviewCardResponse, len(req.Cards))
+	g, ctx := errgroup.WithContext(ctx)
 	for i, card := range req.Cards {
-		i, card := i, card
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			var result dtos.CostOverviewCardResponse
+		g.Go(func() error {
+			var err error
 			switch card.CardType {
 			case "provider":
-				providerCard, err := s.getCostSummaryProviderCard(ctx, req.StartDate, req.EndDate, customerID, card.ProviderName)
-				if err != nil {
-					errsCh <- err
-					return
-				}
-				result = providerCard
+				cards[i], err = s.providerCard(ctx, customerID, req.StartDate, req.EndDate, card.ProviderName)
 			case "dimension":
-				dimensionCard, err := s.getCostSummaryDimensionCard(ctx, req.StartDate, req.EndDate, customerID, card.DimensionName)
-				if err != nil {
-					errsCh <- err
-					return
-				}
-				result = dimensionCard
+				cards[i], err = s.dimensionCard(ctx, customerID, req.StartDate, req.EndDate, card.DimensionName)
 			default:
-				errsCh <- fmt.Errorf("invalid card type: %s", card.CardType)
-				return
+				err = fmt.Errorf("invalid card type: %s", card.CardType)
 			}
-			cards[i] = result
-		}()
+			return err
+		})
 	}
-	wg.Wait()
-	close(errsCh)
-	var allErrs []error
-	for err := range errsCh {
-		allErrs = append(allErrs, err)
-	}
-	if len(allErrs) > 0 {
-		return nil, errors.Join(allErrs...)
+	if err := g.Wait(); err != nil {
+		return nil, err
 	}
 	return &dtos.CostOverviewResponse{Cards: cards}, nil
 }
 
-func (s *dashboardService) getCostSummaryDimensionCard(ctx context.Context, startDate, endDate string, customerID int64, dimension string) (dtos.CostOverviewDimensionCardResponse, error) {
-	query :=
-		`
-		with vars as (
-			select 
-				$1::DATE as start_date,
-				$2::DATE as end_date,
-				$3::bigint as customer_id,
-				$4::text as dimension_name
-		),
-
-		cost_aggregations_current_period as (
-			select * from llm_meter.daily_cost_aggregations, vars
-			where daily_cost_aggregations.customer_id = vars.customer_id
-			and (aggregator_name != 'provider')
-			and date between vars.start_date and vars.end_date 
-		),
-
-		cost_aggregations_previous_period as (
-			select * from llm_meter.daily_cost_aggregations, vars
-			where daily_cost_aggregations.customer_id = vars.customer_id
-			and (aggregator_name != 'provider')
-			and date between 
-			(vars.start_date - (end_date - start_date) - interval '1 day') and 
-			(start_date - interval '1 day')
-		),
-
-
-
-		dimension_cost_breakdown_current as (
-			select ca.aggregator_value as dimension, SUM(ca.cost) as cost 
-			from cost_aggregations_current_period ca, vars
-			where ca.aggregator_name = vars.dimension_name
-			group by ca.aggregator_value
-		),
-
-
-		dimension_cost_breakdown_previous as (
-			select ca.aggregator_value as dimension, SUM(ca.cost) as cost 
-			from cost_aggregations_previous_period ca, vars
-			where ca.aggregator_name = vars.dimension_name
-			group by ca.aggregator_value
-		),
-
-
-		dimension_cost_breakdown_and_delta as (
-			select 
-				case
-					when prev.cost is null or prev.cost = 0 then null
-					else (cur.cost - prev.cost) / prev.cost
-				end as dimension_cost_delta,
-				cur.dimension as dimension,
-				cur.cost as cost
-			from dimension_cost_breakdown_current cur left join 
-			dimension_cost_breakdown_previous prev on cur.dimension = prev.dimension
-		)
-
-
-		select 
-			dimension,
-			cost::float8,
-			dimension_cost_delta::float8
-		from dimension_cost_breakdown_and_delta order by cost desc, dimension limit 5;
-		
-	`
-
-	type SQLRow struct {
-		Dimension          string   `json:"dimension"`
-		Cost               float64  `json:"cost"`
-		DimensionCostDelta *float64 `json:"dimension_cost_delta"` // NULL when no previous period
-	}
-	rowsResult, err := s.db.Query(ctx, query, startDate, endDate, customerID, dimension)
+func (s *dashboardService) dimensionCard(ctx context.Context, customerID int64, startDate, endDate, dimension string) (dtos.CostOverviewDimensionCardResponse, error) {
+	rows, err := s.costQueryRepository.TopDimensionValues(ctx, customerID, startDate, endDate, dimension)
 	if err != nil {
-		return dtos.CostOverviewDimensionCardResponse{}, fmt.Errorf("failed to query cost summary dimension card: %w", err)
-	}
-	defer rowsResult.Close()
-	var rows []SQLRow
-	for rowsResult.Next() {
-		var row SQLRow
-		if err := rowsResult.Scan(&row.Dimension, &row.Cost, &row.DimensionCostDelta); err != nil {
-			return dtos.CostOverviewDimensionCardResponse{}, fmt.Errorf("failed to scan dimension row: %w", err)
-		}
-		rows = append(rows, row)
-	}
-	if err := rowsResult.Err(); err != nil {
-		return dtos.CostOverviewDimensionCardResponse{}, fmt.Errorf("error iterating dimension rows: %w", err)
+		return dtos.CostOverviewDimensionCardResponse{}, err
 	}
 
-	var card dtos.CostOverviewDimensionCardResponse
-	card.DimensionValueCosts = make([]dtos.CostOverviewDimensionRow, len(rows))
-	card.Dimension = dimension
-	card.CardType = "dimension"
-	for index, row := range rows {
-		card.DimensionValueCosts[index] = dtos.CostOverviewDimensionRow{
-			DimensionValue:      row.Dimension,
+	card := dtos.CostOverviewDimensionCardResponse{
+		CardType:            "dimension",
+		Dimension:           dimension,
+		DimensionValueCosts: make([]dtos.CostOverviewDimensionRow, len(rows)),
+	}
+	for i, row := range rows {
+		card.DimensionValueCosts[i] = dtos.CostOverviewDimensionRow{
+			DimensionValue:      row.Value,
 			Cost:                row.Cost,
-			DeltaFromLastPeriod: row.DimensionCostDelta,
+			DeltaFromLastPeriod: row.Delta,
 		}
 	}
 	return card, nil
 }
 
-func (s *dashboardService) getCostSummaryProviderCard(ctx context.Context, startDate, endDate string, customerID int64, provider string) (dtos.CostOverviewProviderCardResponse, error) {
-	query := `
-		WITH vars AS (
-			SELECT $1::date AS start_date, $2::date AS end_date, $3::bigint AS customer_id, $4::text AS provider
-		),
-		cur AS (
-			SELECT ca.aggregator_name, ca.aggregator_value, ca.cost
-			FROM llm_meter.daily_cost_aggregations ca, vars
-			WHERE ca.customer_id = vars.customer_id
-			  AND ca.aggregator_name IN ('provider', 'model')
-			  AND ca.date BETWEEN vars.start_date AND vars.end_date
-		),
-		prev AS (
-			SELECT ca.aggregator_name, ca.aggregator_value, ca.cost
-			FROM llm_meter.daily_cost_aggregations ca, vars
-			WHERE ca.customer_id = vars.customer_id
-			  AND ca.aggregator_name IN ('provider', 'model')
-			  AND ca.date BETWEEN vars.start_date - (vars.end_date - vars.start_date) - 1
-			                  AND vars.start_date - 1
-		),
-		provider_models AS (
-			SELECT DISTINCT lm.model FROM llm_meter.llm_model lm, vars WHERE lm.provider = vars.provider
-		),
-		total_cur AS (
-			SELECT COALESCE(SUM(cost), 0) AS total FROM cur, vars
-			WHERE aggregator_name = 'provider' AND aggregator_value = vars.provider
-		),
-		total_prev AS (
-			SELECT SUM(cost) AS total FROM prev, vars
-			WHERE aggregator_name = 'provider' AND aggregator_value = vars.provider
-		),
-		model_cur AS (
-			SELECT aggregator_value AS model, SUM(cost) AS cost FROM cur
-			WHERE aggregator_name = 'model' AND aggregator_value IN (SELECT model FROM provider_models)
-			GROUP BY aggregator_value
-		),
-		model_prev AS (
-			SELECT aggregator_value AS model, SUM(cost) AS cost FROM prev
-			WHERE aggregator_name = 'model' AND aggregator_value IN (SELECT model FROM provider_models)
-			GROUP BY aggregator_value
-		),
-		model_delta AS (
-			SELECT c.model, c.cost,
-			       CASE WHEN p.cost IS NULL OR p.cost = 0 THEN NULL ELSE (c.cost - p.cost) / p.cost END AS delta
-			FROM model_cur c LEFT JOIN model_prev p ON p.model = c.model
-		)
-		SELECT t.total::float8,
-		       (CASE WHEN tp.total IS NULL OR tp.total = 0 THEN NULL ELSE (t.total - tp.total) / tp.total END)::float8,
-		       m.model,
-		       m.cost::float8,
-		       m.delta::float8
-		FROM total_cur t
-		CROSS JOIN total_prev tp
-		LEFT JOIN model_delta m ON TRUE
-		ORDER BY m.cost DESC NULLS LAST, m.model
-	`
-
-	rowsResult, err := s.db.Query(ctx, query, startDate, endDate, customerID, provider)
+func (s *dashboardService) providerCard(ctx context.Context, customerID int64, startDate, endDate, provider string) (dtos.CostOverviewProviderCardResponse, error) {
+	summary, err := s.costQueryRepository.ProviderSummary(ctx, customerID, startDate, endDate, provider)
 	if err != nil {
-		return dtos.CostOverviewProviderCardResponse{}, fmt.Errorf("failed to query cost summary provider card: %w", err)
-	}
-	defer rowsResult.Close()
-
-	card := dtos.CostOverviewProviderCardResponse{
-		CardType:       "provider",
-		ProviderID:     provider,
-		ModelBreakdown: []dtos.CostOverviewModelCost{},
-	}
-	first := true
-	for rowsResult.Next() {
-		var (
-			total      float64
-			totalDelta *float64
-			model      *string
-			cost       *float64
-			delta      *float64
-		)
-		if err := rowsResult.Scan(&total, &totalDelta, &model, &cost, &delta); err != nil {
-			return dtos.CostOverviewProviderCardResponse{}, fmt.Errorf("failed to scan provider row: %w", err)
-		}
-		if first {
-			card.TotalCost = total
-			card.DeltaFromLastPeriod = totalDelta
-			first = false
-		}
-		if model == nil {
-			continue
-		}
-		modelCost := 0.0
-		if cost != nil {
-			modelCost = *cost
-		}
-		card.ModelBreakdown = append(card.ModelBreakdown, dtos.CostOverviewModelCost{
-			ModelName:           *model,
-			TotalCost:           modelCost,
-			DeltaFromLastPeriod: delta,
-		})
-	}
-	if err := rowsResult.Err(); err != nil {
-		return dtos.CostOverviewProviderCardResponse{}, fmt.Errorf("error iterating provider rows: %w", err)
+		return dtos.CostOverviewProviderCardResponse{}, err
 	}
 
-	card.ModelBreakdown = appendOtherModelCost(card.TotalCost, card.ModelBreakdown)
-	return card, nil
+	breakdown := make([]dtos.CostOverviewModelCost, len(summary.Models))
+	for i, m := range summary.Models {
+		breakdown[i] = dtos.CostOverviewModelCost{
+			ModelName:           m.Model,
+			TotalCost:           m.Cost,
+			DeltaFromLastPeriod: m.Delta,
+		}
+	}
+	return dtos.CostOverviewProviderCardResponse{
+		CardType:            "provider",
+		ProviderID:          provider,
+		TotalCost:           summary.TotalCost,
+		DeltaFromLastPeriod: summary.Delta,
+		ModelBreakdown:      appendOtherModelCost(summary.TotalCost, breakdown),
+	}, nil
 }
 
 // minOtherModelCost is the smallest unexplained remainder reported as an "other" model row;
@@ -347,49 +169,16 @@ func (s *dashboardService) GetTotalCostTimeseries(
 	ctx context.Context, customerID int64,
 	req *dtos.TotalCostTimeseriesRequest,
 ) (*dtos.TotalCostTimeseriesResponse, error) {
-	query := `
-		SELECT d.day::date AS date,
-		       COALESCE(SUM(ca.cost), 0)::float8 AS total_cost
-		FROM generate_series($1::date, $2::date, interval '1 day') AS d(day)
-		LEFT JOIN llm_meter.daily_cost_aggregations ca
-		       ON ca.date = d.day::date
-		      AND ca.customer_id = $3::bigint
-		      AND ca.aggregator_name = $4::text
-		GROUP BY d.day
-		ORDER BY d.day
-	`
-
-	rowsResult, err := s.db.Query(ctx, query, req.StartDate, req.EndDate, customerID, totalCostAggregatorName)
+	days, err := s.costQueryRepository.DailyTotals(ctx, customerID, req.StartDate, req.EndDate, totalCostAggregatorName)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query total cost timeseries: %w", err)
+		return nil, err
 	}
-	defer rowsResult.Close()
 
-	response := dtos.TotalCostTimeseriesResponse{CostTimeseries: []dtos.CostTimeseriesPoint{}}
-	for rowsResult.Next() {
-		var (
-			date      time.Time
-			totalCost float64
-		)
-		if err := rowsResult.Scan(&date, &totalCost); err != nil {
-			return nil, fmt.Errorf("failed to scan total cost timeseries row: %w", err)
-		}
-		response.CostTimeseries = append(response.CostTimeseries, dtos.CostTimeseriesPoint{
-			Date: date.Format(time.DateOnly),
-			Cost: totalCost,
-		})
-	}
-	if err := rowsResult.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating total cost timeseries rows: %w", err)
+	response := dtos.TotalCostTimeseriesResponse{CostTimeseries: make([]dtos.CostTimeseriesPoint, len(days))}
+	for i, day := range days {
+		response.CostTimeseries[i] = dtos.CostTimeseriesPoint{Date: day.Date, Cost: day.Cost}
 	}
 	return &response, nil
-}
-
-// dimRow is one (day, dimension value) cost row; Value is nil for days without any data.
-type dimRow struct {
-	Date  string
-	Value *string
-	Cost  float64
 }
 
 func (s *dashboardService) GetAICostTimeseriesByDimension(
@@ -401,39 +190,9 @@ func (s *dashboardService) GetAICostTimeseriesByDimension(
 		return nil, fmt.Errorf("failed to get possible values for dimension %s: %w", req.Dimension, err)
 	}
 
-	query := `
-		SELECT d.day::date AS date,
-		       ca.aggregator_value AS dimension_value,
-		       COALESCE(SUM(ca.cost), 0)::float8 AS cost
-		FROM generate_series($1::date, $2::date, interval '1 day') AS d(day)
-		LEFT JOIN llm_meter.daily_cost_aggregations ca
-		       ON ca.date = d.day::date
-		      AND ca.customer_id = $3::bigint
-		      AND ca.aggregator_name = $4::text
-		GROUP BY d.day, ca.aggregator_value
-		ORDER BY d.day, ca.aggregator_value
-	`
-
-	rowsResult, err := s.db.Query(ctx, query, req.StartDate, req.EndDate, customerID, req.Dimension)
+	rows, err := s.costQueryRepository.DailyByDimension(ctx, customerID, req.StartDate, req.EndDate, req.Dimension)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query ai cost timeseries by dimension: %w", err)
-	}
-	defer rowsResult.Close()
-
-	var rows []dimRow
-	for rowsResult.Next() {
-		var (
-			date time.Time
-			row  dimRow
-		)
-		if err := rowsResult.Scan(&date, &row.Value, &row.Cost); err != nil {
-			return nil, fmt.Errorf("failed to scan ai cost timeseries by dimension row: %w", err)
-		}
-		row.Date = date.Format(time.DateOnly)
-		rows = append(rows, row)
-	}
-	if err := rowsResult.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating ai cost timeseries by dimension rows: %w", err)
+		return nil, err
 	}
 
 	response := buildDimensionTimeseries(rows, possibleValues)
@@ -442,7 +201,7 @@ func (s *dashboardService) GetAICostTimeseriesByDimension(
 
 // buildDimensionTimeseries expects rows ordered by date. Every day lists every value in the
 // same order: values with data by total cost desc (ties by name), then possibleValues not seen.
-func buildDimensionTimeseries(rows []dimRow, possibleValues []string) dtos.AICostTimeseriesByDimensionResponse {
+func buildDimensionTimeseries(rows []repository.DailyDimensionCost, possibleValues []string) dtos.AICostTimeseriesByDimensionResponse {
 	var days []string
 	costByDayValue := make(map[string]map[string]float64)
 	totalByValue := make(map[string]float64)
@@ -501,35 +260,16 @@ func (s *dashboardService) GetTotalAICostByDimension(ctx context.Context, custom
 		return nil, fmt.Errorf("failed to get possible values for dimension %s: %w", req.Dimension, err)
 	}
 
-	query := `
-		SELECT ca.aggregator_value AS dimension_value,
-		       COALESCE(SUM(ca.cost), 0)::float8 AS total_cost
-		FROM llm_meter.daily_cost_aggregations ca
-		WHERE ca.customer_id = $1::bigint
-		  AND ca.aggregator_name = $2::text
-		  AND ca.date BETWEEN $3::date AND $4::date
-		GROUP BY ca.aggregator_value
-		ORDER BY total_cost DESC, ca.aggregator_value
-	`
-
-	rowsResult, err := s.db.Query(ctx, query, customerID, req.Dimension, req.StartDate, req.EndDate)
+	totals, err := s.costQueryRepository.TotalsByDimension(ctx, customerID, req.StartDate, req.EndDate, req.Dimension)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query total ai cost by dimension: %w", err)
+		return nil, err
 	}
-	defer rowsResult.Close()
 
-	response := dtos.TotalAICostByDimensionResponse{TotalCost: []dtos.TotalCostByDimensionRow{}}
-	seen := make(map[string]bool)
-	for rowsResult.Next() {
-		var row dtos.TotalCostByDimensionRow
-		if err := rowsResult.Scan(&row.DimensionValue, &row.TotalCost); err != nil {
-			return nil, fmt.Errorf("failed to scan total ai cost by dimension row: %w", err)
-		}
-		seen[row.DimensionValue] = true
-		response.TotalCost = append(response.TotalCost, row)
-	}
-	if err := rowsResult.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating total ai cost by dimension rows: %w", err)
+	response := dtos.TotalAICostByDimensionResponse{TotalCost: make([]dtos.TotalCostByDimensionRow, 0, len(totals)+len(possibleValues))}
+	seen := make(map[string]bool, len(totals))
+	for _, total := range totals {
+		seen[total.Value] = true
+		response.TotalCost = append(response.TotalCost, dtos.TotalCostByDimensionRow{DimensionValue: total.Value, TotalCost: total.Cost})
 	}
 
 	for _, value := range possibleValues {
@@ -583,17 +323,6 @@ func (s *dashboardService) GetOverviewCards(ctx context.Context, customerID int6
 	return &response, nil
 }
 
-// ValidationErrors is returned when a request is well-formed but its fields are inconsistent.
-type ValidationErrors []FieldError
-
-func (e ValidationErrors) Error() string {
-	msgs := make([]string, len(e))
-	for i, fe := range e {
-		msgs[i] = fe.Field + ": " + fe.Message
-	}
-	return "validation failed: " + strings.Join(msgs, "; ")
-}
-
 func trimmedOrNil(s *string, lower bool) *string {
 	if s == nil {
 		return nil
@@ -611,7 +340,7 @@ func trimmedOrNil(s *string, lower bool) *string {
 func validateOverviewCard(req *dtos.CreateOverviewCardRequest) (providerName, groupBy *string, err error) {
 	providerName = trimmedOrNil(req.ProviderName, true)
 	groupBy = trimmedOrNil(req.GroupByDimension, false)
-	var errs ValidationErrors
+	var errs []FieldError
 	switch req.CardType {
 	case models.OverviewCardTypeProvider:
 		if providerName == nil {
@@ -629,7 +358,7 @@ func validateOverviewCard(req *dtos.CreateOverviewCardRequest) (providerName, gr
 		}
 	}
 	if len(errs) > 0 {
-		return nil, nil, errs
+		return nil, nil, apperr.Validation(errs)
 	}
 	return providerName, groupBy, nil
 }
@@ -648,7 +377,7 @@ func (s *dashboardService) CreateOverviewCard(ctx context.Context, customerID in
 	}
 
 	if err := s.overviewCardRepository.Create(ctx, card, req.Index); err != nil {
-		return nil, fmt.Errorf("failed to create overview card: %w", err)
+		return nil, createError(err, errCardPositionTaken, "failed to create overview card")
 	}
 
 	return &dtos.CreateOverviewCardResponse{OverviewCard: *card}, nil
@@ -676,7 +405,7 @@ func (s *dashboardService) CreateTimeseriesGraph(ctx context.Context, customerID
 	}
 
 	if err := s.timeseriesGraphRepository.Create(ctx, graph, req.Index); err != nil {
-		return nil, fmt.Errorf("failed to create timeseries graph: %w", err)
+		return nil, createError(err, errGraphPositionTaken, "failed to create timeseries graph")
 	}
 
 	return &dtos.CreateTimeseriesGraphResponse{TimeseriesGraph: *graph}, nil
@@ -704,22 +433,38 @@ func (s *dashboardService) CreateTopCostByDimensionGraph(ctx context.Context, cu
 	}
 
 	if err := s.topCostByDimensionGraphRepository.Create(ctx, graph, req.Index); err != nil {
-		return nil, fmt.Errorf("failed to create top cost by dimension graph: %w", err)
+		return nil, createError(err, errGraphPositionTaken, "failed to create top cost by dimension graph")
 	}
 
 	return &dtos.CreateTopCostByDimensionGraphResponse{TopCostByDimensionGraph: *graph}, nil
 }
 
 func (s *dashboardService) DeleteOverviewCard(ctx context.Context, customerID int64, id int64) error {
-	return s.overviewCardRepository.Delete(ctx, id, customerID)
+	return deleteError(s.overviewCardRepository.Delete(ctx, id, customerID), errOverviewCardNotFound)
 }
 
 func (s *dashboardService) DeleteTimeseriesGraph(ctx context.Context, customerID int64, id int64) error {
-	return s.timeseriesGraphRepository.Delete(ctx, id, customerID)
+	return deleteError(s.timeseriesGraphRepository.Delete(ctx, id, customerID), errTimeseriesGraphNotFound)
 }
 
 func (s *dashboardService) DeleteTopCostByDimensionGraph(ctx context.Context, customerID int64, id int64) error {
-	return s.topCostByDimensionGraphRepository.Delete(ctx, id, customerID)
+	return deleteError(s.topCostByDimensionGraphRepository.Delete(ctx, id, customerID), errTopCostGraphNotFound)
+}
+
+// createError maps a unique-position conflict to conflictErr and wraps anything else.
+func createError(err error, conflictErr *apperr.Error, context string) error {
+	if errors.Is(err, repository.ErrConflict) {
+		return conflictErr.Wrap(err)
+	}
+	return fmt.Errorf("%s: %w", context, err)
+}
+
+// deleteError maps a missing row to notFoundErr; nil stays nil.
+func deleteError(err error, notFoundErr *apperr.Error) error {
+	if errors.Is(err, repository.ErrNotFound) {
+		return notFoundErr
+	}
+	return err
 }
 
 func (s *dashboardService) GetUnpricedModels(ctx context.Context, customerID int64, start, end string) (*dtos.GetUnpricedModelsResponse, error) {

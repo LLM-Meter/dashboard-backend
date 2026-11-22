@@ -1,14 +1,16 @@
 package handler
 
 import (
-	"encoding/json"
-	"errors"
 	"net/http"
 
+	"github.com/LLM-Meter/dashboard-backend/apperr"
 	"github.com/LLM-Meter/dashboard-backend/dtos"
 	"github.com/LLM-Meter/dashboard-backend/middleware"
+	"github.com/LLM-Meter/dashboard-backend/response"
 	"github.com/LLM-Meter/dashboard-backend/service"
 )
+
+var errBatchSize = apperr.Invalid("events must contain between 1 and 500 items")
 
 const (
 	maxEventBodyBytes = 64 << 10
@@ -29,22 +31,18 @@ func (h *UsageEventHandler) CreateEvent(w http.ResponseWriter, r *http.Request) 
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxEventBodyBytes)
 	var req dtos.CreateUsageEventRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		respondWithDecodeError(w, err)
+	if err := decodeJSON(r, &req); err != nil {
+		response.Error(w, r, err)
 		return
 	}
 
-	result, fieldErrs, err := h.service.CreateEvent(r.Context(), customerID, &req)
-	if len(fieldErrs) > 0 {
-		RespondWithValidationErrors(w, toValidationErrors(fieldErrs))
-		return
-	}
+	result, err := h.service.CreateEvent(r.Context(), customerID, &req)
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
 
-	RespondWithAccepted(w, result)
+	response.Accepted(w, result)
 }
 
 func (h *UsageEventHandler) CreateEventsBatch(w http.ResponseWriter, r *http.Request) {
@@ -52,38 +50,21 @@ func (h *UsageEventHandler) CreateEventsBatch(w http.ResponseWriter, r *http.Req
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxBatchBodyBytes)
 	var req dtos.CreateUsageEventBatchRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		respondWithDecodeError(w, err)
+	if err := decodeJSON(r, &req); err != nil {
+		response.Error(w, r, err)
 		return
 	}
 
 	if len(req.Events) == 0 || len(req.Events) > maxBatchEvents {
-		RespondWithError(w, http.StatusBadRequest, "events must contain between 1 and 500 items")
+		response.Error(w, r, errBatchSize)
 		return
 	}
 
 	resp, err := h.service.CreateEvents(r.Context(), customerID, req.Events)
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
 
-	RespondWithSuccess(w, resp)
-}
-
-func respondWithDecodeError(w http.ResponseWriter, err error) {
-	var maxBytesErr *http.MaxBytesError
-	if errors.As(err, &maxBytesErr) {
-		RespondWithError(w, http.StatusRequestEntityTooLarge, "Request body too large")
-		return
-	}
-	RespondWithError(w, http.StatusBadRequest, "Invalid request body")
-}
-
-func toValidationErrors(fieldErrs []service.FieldError) []ValidationError {
-	errs := make([]ValidationError, len(fieldErrs))
-	for i, fe := range fieldErrs {
-		errs[i] = ValidationError{Field: fe.Field, Message: fe.Message}
-	}
-	return errs
+	response.OK(w, resp)
 }

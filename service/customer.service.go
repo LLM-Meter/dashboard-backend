@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LLM-Meter/dashboard-backend/apperr"
 	"github.com/LLM-Meter/dashboard-backend/models"
 	"github.com/LLM-Meter/dashboard-backend/repository"
 	"golang.org/x/crypto/bcrypt"
@@ -16,12 +17,12 @@ import (
 
 var (
 	// ErrEmailTaken is returned by Register when an account with the email already exists.
-	ErrEmailTaken = errors.New("an account with this email already exists")
+	ErrEmailTaken = apperr.Conflict("an account with this email already exists")
 	// ErrInvalidCredentials is returned by Login for an unknown email or a wrong password alike.
-	ErrInvalidCredentials = errors.New("invalid email or password")
-	ErrAccountInactive    = errors.New("account is inactive")
-	ErrAPIKeyExists       = errors.New("an API key already exists; rotate it instead")
-	ErrNoAPIKey           = errors.New("no API key exists yet; create one first")
+	ErrInvalidCredentials = apperr.Unauthorized("Invalid email or password")
+	ErrAccountInactive    = apperr.Forbidden("Account is inactive")
+	ErrAPIKeyExists       = apperr.Conflict("an API key already exists; rotate it instead")
+	ErrNoAPIKey           = apperr.NotFound("no API key exists yet; create one first")
 )
 
 // apiKeyPrefixLen is how much of a key is stored in clear so the dashboard can identify it.

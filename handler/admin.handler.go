@@ -1,8 +1,6 @@
 package handler
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -10,9 +8,11 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/LLM-Meter/dashboard-backend/apperr"
 	"github.com/LLM-Meter/dashboard-backend/dtos"
 	"github.com/LLM-Meter/dashboard-backend/models"
 	"github.com/LLM-Meter/dashboard-backend/repository"
+	"github.com/LLM-Meter/dashboard-backend/response"
 	"github.com/LLM-Meter/dashboard-backend/service"
 )
 
@@ -22,12 +22,11 @@ const (
 )
 
 type AdminHandler struct {
-	llmModelRepo repository.LLMModelRepository
-	pricing      service.PricingService
+	service service.LLMModelAdminService
 }
 
-func NewAdminHandler(llmModelRepo repository.LLMModelRepository, pricing service.PricingService) *AdminHandler {
-	return &AdminHandler{llmModelRepo: llmModelRepo, pricing: pricing}
+func NewAdminHandler(service service.LLMModelAdminService) *AdminHandler {
+	return &AdminHandler{service: service}
 }
 
 // ListLLMModels returns open price versions, or every version with include_history=true.
@@ -36,21 +35,15 @@ func (h *AdminHandler) ListLLMModels(w http.ResponseWriter, r *http.Request) {
 	if v := r.URL.Query().Get("include_history"); v != "" {
 		parsed, err := strconv.ParseBool(v)
 		if err != nil {
-			RespondWithValidationErrors(w, []ValidationError{{Field: "include_history", Message: "include_history must be true or false"}})
+			response.Error(w, r, apperr.Validation([]apperr.FieldError{apperr.Field("include_history", "include_history must be true or false")}))
 			return
 		}
 		includeHistory = parsed
 	}
 
-	var rows []*models.LLMModel
-	var err error
-	if includeHistory {
-		rows, err = h.llmModelRepo.ListAll(r.Context())
-	} else {
-		rows, err = h.llmModelRepo.ListCurrent(r.Context())
-	}
+	rows, err := h.service.List(r.Context(), includeHistory)
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
 
@@ -58,15 +51,15 @@ func (h *AdminHandler) ListLLMModels(w http.ResponseWriter, r *http.Request) {
 	for i, row := range rows {
 		resp.LLMModels[i] = *row
 	}
-	RespondWithSuccess(w, resp)
+	response.OK(w, resp)
 }
 
 // CreateLLMModelVersion adds a new price version and closes the current one at its effective_from.
 func (h *AdminHandler) CreateLLMModelVersion(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxAdminBodyBytes)
 	var req dtos.CreateLLMModelVersionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		respondWithDecodeError(w, err)
+	if err := decodeJSON(r, &req); err != nil {
+		response.Error(w, r, err)
 		return
 	}
 
@@ -78,7 +71,7 @@ func (h *AdminHandler) CreateLLMModelVersion(w http.ResponseWriter, r *http.Requ
 	errs = append(errs, optionalPrice("cache_write_1h_cost_per_1m", req.CacheWrite1hCostPer1M)...)
 	errs = append(errs, validBatchMultiplier(req.BatchMultiplier)...)
 	if len(errs) > 0 {
-		RespondWithValidationErrors(w, errs)
+		response.Error(w, r, apperr.Validation(errs))
 		return
 	}
 
@@ -91,7 +84,7 @@ func (h *AdminHandler) CreateLLMModelVersion(w http.ResponseWriter, r *http.Requ
 		effectiveFrom = req.EffectiveFrom.UTC()
 	}
 
-	created, err := h.llmModelRepo.CreateVersion(r.Context(), &models.LLMModel{
+	created, err := h.service.CreateVersion(r.Context(), &models.LLMModel{
 		Provider:              provider,
 		Model:                 model,
 		ProviderDisplayName:   trimmedOrNil(req.ProviderDisplayName),
@@ -105,16 +98,10 @@ func (h *AdminHandler) CreateLLMModelVersion(w http.ResponseWriter, r *http.Requ
 		EffectiveFrom:         effectiveFrom,
 	})
 	if err != nil {
-		if errors.Is(err, repository.ErrConflict) {
-			RespondWithError(w, http.StatusConflict, err.Error())
-			return
-		}
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
-
-	h.pricing.Invalidate()
-	RespondWithCreated(w, created)
+	response.Created(w, created)
 }
 
 // PatchLLMModel fixes the currently open price version in place (e.g. typos).
@@ -122,8 +109,8 @@ func (h *AdminHandler) CreateLLMModelVersion(w http.ResponseWriter, r *http.Requ
 func (h *AdminHandler) PatchLLMModel(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxAdminBodyBytes)
 	var req dtos.PatchLLMModelRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		respondWithDecodeError(w, err)
+	if err := decodeJSON(r, &req); err != nil {
+		response.Error(w, r, err)
 		return
 	}
 
@@ -146,60 +133,54 @@ func (h *AdminHandler) PatchLLMModel(w http.ResponseWriter, r *http.Request) {
 		BatchMultiplier:       req.BatchMultiplier,
 	}
 	if len(errs) == 0 && patch.IsEmpty() {
-		errs = append(errs, ValidationError{Field: "body", Message: "at least one price or display field must be provided"})
+		errs = append(errs, apperr.Field("body", "at least one price or display field must be provided"))
 	}
 	if len(errs) > 0 {
-		RespondWithValidationErrors(w, errs)
+		response.Error(w, r, apperr.Validation(errs))
 		return
 	}
 
-	updated, err := h.llmModelRepo.PatchCurrent(r.Context(), provider, model, patch)
+	updated, err := h.service.PatchCurrent(r.Context(), provider, model, patch)
 	if err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			RespondWithError(w, http.StatusNotFound, "No current price version for this provider and model")
-			return
-		}
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
-
-	h.pricing.Invalidate()
-	RespondWithSuccess(w, updated)
+	response.OK(w, updated)
 }
 
-func validateModelKey(rawProvider, rawModel string) (string, string, []ValidationError) {
-	var errs []ValidationError
+func validateModelKey(rawProvider, rawModel string) (string, string, []apperr.FieldError) {
+	var errs []apperr.FieldError
 	provider := strings.ToLower(strings.TrimSpace(rawProvider))
 	model := strings.ToLower(strings.TrimSpace(rawModel))
 	if provider == "" {
-		errs = append(errs, ValidationError{Field: "provider", Message: "provider is required"})
+		errs = append(errs, apperr.Field("provider", "provider is required"))
 	}
 	switch {
 	case model == "":
-		errs = append(errs, ValidationError{Field: "model", Message: "model is required"})
+		errs = append(errs, apperr.Field("model", "model is required"))
 	case strings.IndexFunc(model, unicode.IsSpace) >= 0:
-		errs = append(errs, ValidationError{Field: "model", Message: "model must not contain whitespace"})
+		errs = append(errs, apperr.Field("model", "model must not contain whitespace"))
 	}
 	return provider, model, errs
 }
 
-func requiredPrice(field string, v *float64) []ValidationError {
+func requiredPrice(field string, v *float64) []apperr.FieldError {
 	if v == nil {
-		return []ValidationError{{Field: field, Message: fmt.Sprintf("%s is required", field)}}
+		return []apperr.FieldError{{Field: field, Message: fmt.Sprintf("%s is required", field)}}
 	}
 	return optionalPrice(field, v)
 }
 
-func optionalPrice(field string, v *float64) []ValidationError {
+func optionalPrice(field string, v *float64) []apperr.FieldError {
 	if v != nil && *v < 0 {
-		return []ValidationError{{Field: field, Message: fmt.Sprintf("%s must be greater than or equal to 0", field)}}
+		return []apperr.FieldError{{Field: field, Message: fmt.Sprintf("%s must be greater than or equal to 0", field)}}
 	}
 	return nil
 }
 
-func validBatchMultiplier(v *float64) []ValidationError {
+func validBatchMultiplier(v *float64) []apperr.FieldError {
 	if v != nil && (*v <= 0 || *v > 1) {
-		return []ValidationError{{Field: "batch_multiplier", Message: "batch_multiplier must be greater than 0 and at most 1"}}
+		return []apperr.FieldError{{Field: "batch_multiplier", Message: "batch_multiplier must be greater than 0 and at most 1"}}
 	}
 	return nil
 }

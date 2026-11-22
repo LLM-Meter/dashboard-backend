@@ -1,12 +1,11 @@
 package handler
 
 import (
-	"encoding/json"
-	"errors"
 	"net/http"
 
 	"github.com/LLM-Meter/dashboard-backend/middleware"
 	"github.com/LLM-Meter/dashboard-backend/models"
+	"github.com/LLM-Meter/dashboard-backend/response"
 	"github.com/LLM-Meter/dashboard-backend/service"
 )
 
@@ -37,50 +36,41 @@ type UpdateCustomerResponse struct {
 func (h *CustomerHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 	customer, err := h.service.GetByID(r.Context(), middleware.CustomerID(r.Context()))
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
 
-	RespondWithSuccess(w, customer)
+	response.OK(w, customer)
 }
 
 func (h *CustomerHandler) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	result, err := h.service.CreateAPIKey(r.Context(), middleware.CustomerID(r.Context()))
-	if errors.Is(err, service.ErrAPIKeyExists) {
-		RespondWithError(w, http.StatusConflict, err.Error())
-		return
-	}
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
 
-	RespondWithCreated(w, result)
+	response.Created(w, result)
 }
 
 func (h *CustomerHandler) RotateAPIKey(w http.ResponseWriter, r *http.Request) {
 	result, err := h.service.RotateAPIKey(r.Context(), middleware.CustomerID(r.Context()))
-	if errors.Is(err, service.ErrNoAPIKey) {
-		RespondWithError(w, http.StatusNotFound, err.Error())
-		return
-	}
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
 
-	RespondWithSuccess(w, result)
+	response.OK(w, result)
 }
 
 func (h *CustomerHandler) Update(w http.ResponseWriter, r *http.Request) {
 	var req UpdateCustomerRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		RespondWithError(w, http.StatusBadRequest, "Invalid request body")
+	if err := decodeJSON(r, &req); err != nil {
+		response.Error(w, r, err)
 		return
 	}
-
-	if errs := ValidateStruct(&req); len(errs) > 0 {
-		RespondWithValidationErrors(w, errs)
+	if err := validateStruct(&req); err != nil {
+		response.Error(w, r, err)
 		return
 	}
 
@@ -96,9 +86,9 @@ func (h *CustomerHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.service.Update(r.Context(), customer); err != nil {
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
 
-	RespondWithSuccess(w, UpdateCustomerResponse{Message: "Customer updated successfully"})
+	response.OK(w, UpdateCustomerResponse{Message: "Customer updated successfully"})
 }

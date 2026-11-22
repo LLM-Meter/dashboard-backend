@@ -90,9 +90,9 @@ flowchart TB
 
     subgraph Go["Go server (one program, several parts)"]
         API["HTTP API<br/>(chi router)"]
-        JC["Job creator<br/>(timer)"]
+        JC["Aggregation fanout<br/>(River periodic job)"]
         WK["Aggregation worker"]
-        MS["Maintenance service<br/>(monthly timer)"]
+        MS["Partition maintenance<br/>(monthly River periodic job)"]
     end
 
     subgraph PG["PostgreSQL (one database, schema llm_meter)"]
@@ -118,12 +118,13 @@ flowchart TB
 | Part | What it does | Where in code |
 |---|---|---|
 | **HTTP API** | Receives requests, checks the API key, calls services, returns JSON | `router/`, `handler/`, `middleware/` |
+| **Errors** | Services return `apperr` errors (not found, conflict, invalid, ...). `response.Error` picks one response strategy per kind, so handlers never map errors themselves; anything else is logged and answered with a generic 500 | `apperr/`, `response/` |
 | **Services** | The business logic (pricing, building dashboard numbers) | `service/` |
 | **Repositories** | The only code that talks SQL to the database | `repository/` |
-| **Job creator** | A timer. Every N minutes it puts one "aggregate this customer" job per customer into the queue | `service/job_creator.service.go` |
-| **River** | A job queue library. It stores jobs **inside Postgres** (no Redis needed) and runs them on workers | started in `main.go` |
-| **Aggregation worker** | Runs one job: adds up one customer's new events into daily totals | `service/aggregation_worker.go` |
-| **Maintenance service** | Once a month: creates next months' tables and deletes expired ones | `service/maintenance.service.go` |
+| **River** | A job queue library. It stores jobs **inside Postgres** (no Redis needed) and runs them on workers. Periodic jobs are scheduled only by the elected leader, so running several servers never duplicates them | `jobs/river.go` |
+| **Aggregation fanout** | Periodic job. Every N minutes it puts one "aggregate this customer" job per customer into the queue | `jobs/aggregation.go` |
+| **Aggregation worker** | Runs one job: adds up one customer's new events into daily totals | `jobs/aggregation.go`, SQL in `repository/aggregation.repository.go` |
+| **Partition maintenance** | Monthly periodic job: creates next months' tables and deletes expired ones | `jobs/maintenance.go`, `service/partition_maintenance.service.go` |
 | **PostgreSQL** | Stores everything, in a schema (folder) called `llm_meter` | `migrations/init_schema.sql` |
 
 All Go parts run inside **one program** (`main.go` starts them all). That keeps deployment simple.
@@ -570,7 +571,7 @@ Weak spot: if the model isn't in the price list, step 1 finds nothing, so step 2
 
 ### 6.2 Adding up new events (process path)
 
-File: `service/aggregation_worker.go`. It's **one** SQL statement with 4 steps and a final update.
+File: `repository/aggregation.repository.go`. It's **one** SQL statement with 4 steps and a final update.
 
 #### The example we'll follow through every step
 
@@ -1105,7 +1106,7 @@ flowchart LR
 A month's table must exist **before** data for that month arrives (otherwise the insert fails). So:
 
 - `init_schema.sql` creates last month, this month, and the next 2 months when the DB is first set up.
-- The **maintenance service** runs once a month (day and hour come from config) and:
+- The **partition maintenance** job runs once a month (day and hour in UTC, from config) and:
   1. creates tables for the next `MAINTENANCE_PARTITIONS_AHEAD` months (default 3),
   2. drops month tables older than the retention setting
 
@@ -1117,8 +1118,8 @@ Raw events are kept for less time than summaries because they're much bigger, an
 
 | What | How often | Config |
 |---|---|---|
-| Job creator queues aggregation jobs | every 120 min (1 min in Docker dev) | `JOB_CREATOR_INTERVAL_MINUTES` |
-| Workers run jobs | as soon as jobs exist, up to 10 at once | `main.go` (`MaxWorkers: 10`) |
+| Fanout job queues aggregation jobs | every 120 min (1 min in Docker dev), and once at startup | `JOB_CREATOR_INTERVAL_MINUTES` |
+| Workers run jobs | as soon as jobs exist, up to 10 at once | `jobs/river.go` (`MaxWorkers: 10`) |
 | Maintenance (partitions) | monthly | `MAINTENANCE_SCHEDULE_DAY`, `MAINTENANCE_SCHEDULE_HOUR` |
 
 So with default settings the dashboard can be **up to ~2 hours behind**. In dev it's about a minute.

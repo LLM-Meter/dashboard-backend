@@ -65,7 +65,7 @@ func TestCreateEventPricing(t *testing.T) {
 	svc := newTestUsageEventService(repo, &fakeAggregatorRepo{})
 	ctx := context.Background()
 
-	res, errs, err := svc.CreateEvent(ctx, 1, &dtos.CreateUsageEventRequest{
+	res, err := svc.CreateEvent(ctx, 1, &dtos.CreateUsageEventRequest{
 		EventID:  strPtr("evt_a"),
 		Provider: "anthropic",
 		Model:    "claude-sonnet-4-5-20250929",
@@ -74,8 +74,8 @@ func TestCreateEventPricing(t *testing.T) {
 			"feature": {Value: "chat"},
 		},
 	})
-	if err != nil || len(errs) > 0 {
-		t.Fatalf("unexpected err=%v errs=%+v", err, errs)
+	if err != nil {
+		t.Fatalf("unexpected err=%v", err)
 	}
 	if res.Status != dtos.UsageEventStatusAccepted || *res.Cost != 0.02025 || *res.CostSource != models.CostSourceComputed || *res.PricedModel != "claude-sonnet-4-5" {
 		t.Fatalf("unexpected result %+v", res)
@@ -88,7 +88,7 @@ func TestCreateEventPricing(t *testing.T) {
 		t.Fatalf("unexpected aggregators %+v", got)
 	}
 
-	res, _, err = svc.CreateEvent(ctx, 1, &dtos.CreateUsageEventRequest{
+	res, err = svc.CreateEvent(ctx, 1, &dtos.CreateUsageEventRequest{
 		Provider: "openai",
 		Model:    "Brand-New-Model",
 		Usage:    json.RawMessage(`{"prompt_tokens": 10}`),
@@ -103,7 +103,7 @@ func TestCreateEventPricing(t *testing.T) {
 		t.Fatalf("unpriced model aggregator should be lower-cased raw model, got %q", repo.inserted[1].Aggregators["model"])
 	}
 
-	res, _, err = svc.CreateEvent(ctx, 1, &dtos.CreateUsageEventRequest{
+	res, err = svc.CreateEvent(ctx, 1, &dtos.CreateUsageEventRequest{
 		Provider: "anthropic",
 		Model:    "claude-sonnet-4-5",
 		Usage:    json.RawMessage(`{"input_tokens": 10}`),

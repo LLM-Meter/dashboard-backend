@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
-	"fmt"
-	"log"
+	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -14,165 +14,137 @@ import (
 	"github.com/LLM-Meter/dashboard-backend/config"
 	"github.com/LLM-Meter/dashboard-backend/database"
 	"github.com/LLM-Meter/dashboard-backend/handler"
+	"github.com/LLM-Meter/dashboard-backend/jobs"
+	"github.com/LLM-Meter/dashboard-backend/logging"
 	appmiddleware "github.com/LLM-Meter/dashboard-backend/middleware"
 	"github.com/LLM-Meter/dashboard-backend/repository"
 	"github.com/LLM-Meter/dashboard-backend/router"
 	"github.com/LLM-Meter/dashboard-backend/service"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/riverqueue/river"
-	"github.com/riverqueue/river/riverdriver/riverpgxv5"
-	"github.com/riverqueue/river/rivermigrate"
 )
 
 func main() {
 	cfg := config.GetConfig()
-	if len(cfg.Server.JWTSecret) < 32 {
-		log.Fatal("JWT_SECRET must be set to at least 32 characters")
+	logger := logging.New(cfg.Server.LogFormat, cfg.Server.LogLevel)
+	slog.SetDefault(logger)
+
+	if err := run(cfg, logger); err != nil {
+		logger.Error("fatal", "error", err)
+		os.Exit(1)
 	}
+}
+
+func run(cfg *config.Config, logger *slog.Logger) error {
+	if len(cfg.Server.JWTSecret) < 32 {
+		return errors.New("JWT_SECRET must be set to at least 32 characters")
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
 	dbPool := database.GetDatabase()
-	if err := dbPool.Connect(context.Background(), &cfg.Database); err != nil {
-		log.Fatalf("Failed to connect to database: %v", err)
+	if err := dbPool.Connect(ctx, &cfg.Database); err != nil {
+		return err
 	}
 	defer dbPool.Close()
+	logger.Info("database connection established")
+	pool := dbPool.Pool
 
-	log.Println("Database connection established")
+	customerRepo := repository.NewCustomerRepository(pool)
+	usageEventRepo := repository.NewUsageEventRepository(pool)
+	aggregatorRepo := repository.NewAggregatorRepository(pool)
+	llmModelRepo := repository.NewLLMModelRepository(pool)
+	aggregationWatermarkRepo := repository.NewAggregationWatermarkRepository(pool)
+	overviewCardRepo := repository.NewOverviewCardRepository(pool)
+	timeseriesGraphRepo := repository.NewTimeseriesGraphRepository(pool)
+	topCostByDimensionGraphRepo := repository.NewTopCostByDimensionGraphRepository(pool)
+	costQueryRepo := repository.NewCostQueryRepository(pool)
+	aggregationRepo := repository.NewAggregationRepository(pool)
+	partitionRepo := repository.NewPartitionRepository(pool)
 
-	riverClient, err := initializeRiver(dbPool.Pool)
-	if err != nil {
-		log.Fatalf("Failed to initialize River: %v", err)
-	}
-
-	customerRepo := repository.NewCustomerRepository(dbPool.Pool)
-	usageEventRepo := repository.NewUsageEventRepository(dbPool.Pool)
-	aggregatorRepo := repository.NewAggregatorRepository(dbPool.Pool)
-	llmModelRepo := repository.NewLLMModelRepository(dbPool.Pool)
-	aggregationWatermarkRepo := repository.NewAggregationWatermarkRepository(dbPool.Pool)
-	overviewCardRepo := repository.NewOverviewCardRepository(dbPool.Pool)
-	timeseriesGraphRepo := repository.NewTimeseriesGraphRepository(dbPool.Pool)
-	topCostByDimensionGraphRepo := repository.NewTopCostByDimensionGraphRepository(dbPool.Pool)
-
-	maintenanceConfig := service.MaintenanceConfig{
-		UsageEventsRetentionMonths:    cfg.Maintenance.UsageEventsRetentionMonths,
-		DailyCostRetentionMonths:      cfg.Maintenance.DailyCostRetentionMonths,
-		PartitionsAheadCount:          cfg.Maintenance.PartitionsAheadCount,
-		MaintenanceScheduleDayOfMonth: cfg.Maintenance.MaintenanceScheduleDayOfMonth,
-		MaintenanceScheduleHour:       cfg.Maintenance.MaintenanceScheduleHour,
-	}
-	maintenanceService := service.NewMaintenanceService(dbPool.Pool, maintenanceConfig)
-
-	jobCreatorInterval := time.Duration(cfg.JobCreator.IntervalMinutes) * time.Minute
-
-	jobCreatorService := service.NewJobCreatorService(
-		dbPool.Pool,
-		riverClient,
-		jobCreatorInterval,
-		cfg.JobCreator.BatchSize,
-		cfg.JobCreator.MaxBatches,
-		aggregationWatermarkRepo,
-	)
 	customerService := service.NewCustomerService(customerRepo)
 	pricingService := service.NewPricingService(llmModelRepo)
 	usageEventService := service.NewUsageEventService(usageEventRepo, aggregatorRepo, pricingService)
-	dashboardService := service.NewDashboardService(dbPool.Pool, aggregatorRepo, llmModelRepo, overviewCardRepo, timeseriesGraphRepo, topCostByDimensionGraphRepo, usageEventRepo)
+	dashboardService := service.NewDashboardService(costQueryRepo, aggregatorRepo, llmModelRepo, overviewCardRepo, timeseriesGraphRepo, topCostByDimensionGraphRepo, usageEventRepo)
+	llmModelAdminService := service.NewLLMModelAdminService(llmModelRepo, pricingService)
+	maintenanceService := service.NewPartitionMaintenanceService(partitionRepo, service.MaintenanceConfig{
+		UsageEventsRetentionMonths: cfg.Maintenance.UsageEventsRetentionMonths,
+		DailyCostRetentionMonths:   cfg.Maintenance.DailyCostRetentionMonths,
+		PartitionsAheadCount:       cfg.Maintenance.PartitionsAheadCount,
+	})
+
+	aggregationInterval := time.Duration(cfg.JobCreator.IntervalMinutes) * time.Minute
+	riverClient, err := jobs.NewClient(ctx, pool, jobs.Workers{
+		Aggregation:          jobs.NewAggregationWorker(aggregationRepo),
+		AggregationFanout:    jobs.NewAggregationFanoutWorker(aggregationWatermarkRepo, aggregationInterval),
+		PartitionMaintenance: jobs.NewPartitionMaintenanceWorker(maintenanceService),
+	}, jobs.Config{
+		AggregationInterval: aggregationInterval,
+		MaintenanceSchedule: jobs.MonthlySchedule{
+			Day:  cfg.Maintenance.MaintenanceScheduleDayOfMonth,
+			Hour: cfg.Maintenance.MaintenanceScheduleHour,
+		},
+		Logger: logger,
+	})
+	if err != nil {
+		return err
+	}
 
 	tokenIssuer := auth.NewTokenIssuer(cfg.Server.JWTSecret, time.Duration(cfg.Server.JWTTTLHours)*time.Hour)
 	authMiddleware := appmiddleware.NewAuthMiddleware(customerRepo, tokenIssuer)
 	adminMiddleware := appmiddleware.NewAdminMiddleware(cfg.Server.AdminAPIKey)
-	authHandler := handler.NewAuthHandler(customerService, tokenIssuer)
-	customerHandler := handler.NewCustomerHandler(customerService)
-	usageEventHandler := handler.NewUsageEventHandler(usageEventService)
-	dashboardHandler := handler.NewDashboardHandler(dashboardService)
-	adminHandler := handler.NewAdminHandler(llmModelRepo, pricingService)
 
-	authRouter := router.NewAuthRouter(authHandler)
-	customerRouter := router.NewCustomerRouter(customerHandler, authMiddleware)
-	usageEventRouter := router.NewUsageEventRouter(usageEventHandler, authMiddleware)
-	dashboardRouter := router.NewDashboardRouter(dashboardHandler, authMiddleware)
-	adminRouter := router.NewAdminRouter(adminHandler, adminMiddleware)
-
-	appRouter := router.NewRouter(authRouter, customerRouter, usageEventRouter, dashboardRouter, adminRouter, cfg)
-	r := appRouter.Setup()
+	appRouter := router.NewRouter(
+		router.NewAuthRouter(handler.NewAuthHandler(customerService, tokenIssuer)),
+		router.NewCustomerRouter(handler.NewCustomerHandler(customerService), authMiddleware),
+		router.NewUsageEventRouter(handler.NewUsageEventHandler(usageEventService), authMiddleware),
+		router.NewDashboardRouter(handler.NewDashboardHandler(dashboardService), authMiddleware),
+		router.NewAdminRouter(handler.NewAdminHandler(llmModelAdminService), adminMiddleware),
+		cfg,
+		logger,
+	)
 
 	server := &http.Server{
 		Addr:         ":" + cfg.Server.Port,
-		Handler:      r,
+		Handler:      appRouter.Setup(),
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
 		IdleTimeout:  30 * time.Second,
+		ErrorLog:     slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 
 	if err := riverClient.Start(ctx); err != nil {
-		log.Fatalf("Failed to start River: %v", err)
+		return err
 	}
-	log.Println("River client started")
+	logger.Info("river client started", "aggregation_interval", aggregationInterval)
 
-	maintenanceService.Start(ctx)
-	jobCreatorService.Start(ctx)
-
+	serverErr := make(chan error, 1)
 	go func() {
-		log.Printf("Server listening on %s", server.Addr)
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("Server failed: %v", err)
+		logger.Info("server listening", "addr", server.Addr)
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serverErr <- err
 		}
+		close(serverErr)
 	}()
 
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
+	select {
+	case <-ctx.Done():
+		logger.Info("shutdown signal received")
+	case err := <-serverErr:
+		logger.Error("server failed", "error", err)
+	}
 
-	log.Println("Shutting down server...")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.Server.ShutdownTimeout)*time.Second)
+	defer cancel()
 
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer shutdownCancel()
-
-	jobCreatorService.Stop()
-	maintenanceService.Stop()
+	// Stop accepting requests first so in-flight ones finish, then drain background jobs.
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		logger.Warn("server shutdown", "error", err)
+	}
+	logger.Info("server stopped")
 
 	if err := riverClient.Stop(shutdownCtx); err != nil {
-		log.Printf("River shutdown warning: %v", err)
+		logger.Warn("river shutdown", "error", err)
 	}
-	log.Println("River stopped")
-
-	if err := server.Shutdown(shutdownCtx); err != nil {
-		log.Fatalf("Server shutdown failed: %v", err)
-	}
-
-	log.Println("Server gracefully stopped.")
-}
-
-func initializeRiver(pool *pgxpool.Pool) (*river.Client[pgx.Tx], error) {
-	migrator, err := rivermigrate.New(riverpgxv5.New(pool), nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create River migrator: %w", err)
-	}
-
-	ctx := context.Background()
-	_, err = migrator.Migrate(ctx, rivermigrate.DirectionUp, &rivermigrate.MigrateOpts{})
-	if err != nil {
-		return nil, fmt.Errorf("failed to run River migrations: %w", err)
-	}
-	log.Println("River migrations completed")
-
-	workers := river.NewWorkers()
-	aggregationWorker := service.NewAggregationWorker(pool)
-	river.AddWorker(workers, aggregationWorker)
-
-	riverClient, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
-		Queues: map[string]river.QueueConfig{
-			river.QueueDefault: {MaxWorkers: 10},
-		},
-		Workers: workers,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	log.Println("River client initialized")
-
-	return riverClient, nil
+	logger.Info("river stopped")
+	return nil
 }

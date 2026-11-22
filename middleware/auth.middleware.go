@@ -2,22 +2,32 @@ package middleware
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"log"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/LLM-Meter/dashboard-backend/apperr"
 	"github.com/LLM-Meter/dashboard-backend/auth"
 	"github.com/LLM-Meter/dashboard-backend/models"
 	"github.com/LLM-Meter/dashboard-backend/repository"
+	"github.com/LLM-Meter/dashboard-backend/response"
 )
 
 type contextKey string
 
 const CustomerIDKey contextKey = "customer_id"
+
+var (
+	errMissingAuthHeader = apperr.Unauthorized("Missing authorization header")
+	errBadAuthHeader     = apperr.Unauthorized("Invalid authorization header format. Use: Bearer <token>")
+	errInvalidSession    = apperr.Unauthorized("Invalid or expired session")
+	errInvalidAPIKey     = apperr.Unauthorized("Invalid API key")
+	errAccountInactive   = apperr.Forbidden("Account is inactive")
+)
 
 const (
 	lastUsedWriteInterval = 60 * time.Second
@@ -49,13 +59,13 @@ func (m *AuthMiddleware) RequireSession(next http.Handler) http.Handler {
 
 		customerID, err := m.tokens.Parse(token)
 		if err != nil {
-			writeJSONError(w, http.StatusUnauthorized, "Invalid or expired session")
+			response.Error(w, r, errInvalidSession)
 			return
 		}
 
 		customer, err := m.customerRepo.FindByID(r.Context(), customerID)
 		if errors.Is(err, repository.ErrNotFound) {
-			writeJSONError(w, http.StatusUnauthorized, "Invalid or expired session")
+			response.Error(w, r, errInvalidSession)
 			return
 		}
 		m.serveCustomer(w, r, next, customer, err)
@@ -71,7 +81,7 @@ func (m *AuthMiddleware) RequireAPIKey(next http.Handler) http.Handler {
 
 		customer, err := m.customerRepo.FindByAPIKey(r.Context(), apiKey)
 		if errors.Is(err, repository.ErrNotFound) {
-			writeJSONError(w, http.StatusUnauthorized, "Invalid API key")
+			response.Error(w, r, errInvalidAPIKey)
 			return
 		}
 		if err == nil && customer.IsActive {
@@ -86,12 +96,12 @@ func (m *AuthMiddleware) RequireAPIKey(next http.Handler) http.Handler {
 func bearerToken(w http.ResponseWriter, r *http.Request) (string, bool) {
 	authHeader := r.Header.Get("Authorization")
 	if authHeader == "" {
-		writeJSONError(w, http.StatusUnauthorized, "Missing authorization header")
+		response.Error(w, r, errMissingAuthHeader)
 		return "", false
 	}
 	credential := strings.TrimPrefix(authHeader, "Bearer ")
 	if credential == authHeader || credential == "" {
-		writeJSONError(w, http.StatusUnauthorized, "Invalid authorization header format. Use: Bearer <token>")
+		response.Error(w, r, errBadAuthHeader)
 		return "", false
 	}
 	return credential, true
@@ -99,12 +109,11 @@ func bearerToken(w http.ResponseWriter, r *http.Request) (string, bool) {
 
 func (m *AuthMiddleware) serveCustomer(w http.ResponseWriter, r *http.Request, next http.Handler, customer *models.Customer, lookupErr error) {
 	if lookupErr != nil {
-		log.Printf("internal error: %s %s: authenticate: %v", r.Method, r.URL.Path, lookupErr)
-		writeJSONError(w, http.StatusInternalServerError, "Internal server error")
+		response.Error(w, r, fmt.Errorf("authenticate: %w", lookupErr))
 		return
 	}
 	if !customer.IsActive {
-		writeJSONError(w, http.StatusForbidden, "Account is inactive")
+		response.Error(w, r, errAccountInactive)
 		return
 	}
 	ctx := context.WithValue(r.Context(), CustomerIDKey, customer.ID)
@@ -122,19 +131,9 @@ func (m *AuthMiddleware) touchLastUsed(customerID int64) {
 		ctx, cancel := context.WithTimeout(context.Background(), lastUsedWriteTimeout)
 		defer cancel()
 		if err := m.customerRepo.UpdateLastUsedAt(ctx, customerID); err != nil {
-			log.Printf("failed to update last_used_at for customer %d: %v", customerID, err)
+			slog.Warn("failed to update last_used_at", "customer_id", customerID, "error", err)
 		}
 	}()
-}
-
-// writeJSONError mirrors handler.RespondWithError; handler imports this package, so it can't be used here.
-func writeJSONError(w http.ResponseWriter, status int, msg string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"success": false,
-		"error":   msg,
-	})
 }
 
 // CustomerID returns the authenticated customer's ID. It must only be called from handlers

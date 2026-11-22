@@ -1,4 +1,4 @@
-package service
+package repository
 
 import (
 	"context"
@@ -6,16 +6,21 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/riverqueue/river"
 )
 
-type AggregationWorker struct {
-	river.WorkerDefaults[AggregationJobArgs]
+// AggregationRepository rolls raw usage events up into daily_cost_aggregations.
+type AggregationRepository interface {
+	// AggregateCustomer folds the customer's events ingested since its watermark into the
+	// daily totals and advances the watermark, atomically.
+	AggregateCustomer(ctx context.Context, customerID int64) error
+}
+
+type aggregationRepository struct {
 	db *pgxpool.Pool
 }
 
-func NewAggregationWorker(db *pgxpool.Pool) *AggregationWorker {
-	return &AggregationWorker{db: db}
+func NewAggregationRepository(db *pgxpool.Pool) AggregationRepository {
+	return &aggregationRepository{db: db}
 }
 
 // aggregationQuery rolls up events ingested after the customer's watermark into
@@ -84,26 +89,20 @@ SET last_processed_ingested_at = COALESCE(
 WHERE customer_id = $1 AND aggregation_name = 'daily_cost_aggregations';
 `
 
-func (w *AggregationWorker) Work(ctx context.Context, job *river.Job[AggregationJobArgs]) error {
-	tx, err := w.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+func (r *aggregationRepository) AggregateCustomer(ctx context.Context, customerID int64) error {
+	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to begin transaction: %w", err)
 	}
-
-	// Always ensure rollback unless committed
 	defer func() {
 		_ = tx.Rollback(ctx)
 	}()
 
-	_, err = tx.Exec(ctx, aggregationQuery, job.Args.CustomerID)
-	if err != nil {
-		return fmt.Errorf("failed to execute query: %w", err)
+	if _, err := tx.Exec(ctx, aggregationQuery, customerID); err != nil {
+		return fmt.Errorf("failed to aggregate customer %d: %w", customerID, err)
 	}
-
-	err = tx.Commit(ctx)
-	if err != nil {
+	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("failed to commit transaction: %w", err)
 	}
-
 	return nil
 }

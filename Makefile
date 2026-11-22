@@ -1,4 +1,4 @@
-.PHONY: help build run test clean migrate dev migrate-create migrate-drop lint format docker-build docker-up docker-down docker-logs start stop restart docker-clean docker-ps docker-shell-app docker-shell-db docker-logs-app docker-logs-db
+.PHONY: help build run test test-integration clean migrate dev migrate-create migrate-drop lint format docker-build docker-up docker-down docker-logs start stop restart docker-clean docker-ps docker-shell-app docker-shell-db docker-logs-app docker-logs-db
 
 help: ## Show this help message
 	@echo 'Usage: make [target]'
@@ -37,6 +37,9 @@ dev-docker-logs: ## Show development logs
 test: ## Run tests
 	@echo "Running tests..."
 	@go test -v ./...
+
+test-integration: ## Run integration tests against a throwaway Postgres container (needs Docker)
+	@go test -tags integration -count=1 ./repository/...
 
 test-coverage: ## Run tests with coverage
 	@echo "Running tests with coverage..."

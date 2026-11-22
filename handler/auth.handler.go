@@ -1,14 +1,13 @@
 package handler
 
 import (
-	"encoding/json"
-	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/LLM-Meter/dashboard-backend/auth"
 	"github.com/LLM-Meter/dashboard-backend/models"
+	"github.com/LLM-Meter/dashboard-backend/response"
 	"github.com/LLM-Meter/dashboard-backend/service"
 )
 
@@ -47,13 +46,13 @@ type SessionResponse struct {
 
 func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	var req RegisterRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		RespondWithError(w, http.StatusBadRequest, "Invalid request body")
+	if err := decodeJSON(r, &req); err != nil {
+		response.Error(w, r, err)
 		return
 	}
 	req.Email = strings.TrimSpace(req.Email)
-	if errs := ValidateStruct(&req); len(errs) > 0 {
-		RespondWithValidationErrors(w, errs)
+	if err := validateStruct(&req); err != nil {
+		response.Error(w, r, err)
 		return
 	}
 
@@ -67,54 +66,43 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		Zip:     req.Zip,
 		Country: req.Country,
 	}, req.Password)
-	if errors.Is(err, service.ErrEmailTaken) {
-		RespondWithError(w, http.StatusConflict, "an account with this email already exists")
-		return
-	}
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
 
 	session, err := h.newSession(customer)
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
-	RespondWithCreated(w, session)
+	response.Created(w, session)
 }
 
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	var req LoginRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		RespondWithError(w, http.StatusBadRequest, "Invalid request body")
+	if err := decodeJSON(r, &req); err != nil {
+		response.Error(w, r, err)
 		return
 	}
 	req.Email = strings.TrimSpace(req.Email)
-	if errs := ValidateStruct(&req); len(errs) > 0 {
-		RespondWithValidationErrors(w, errs)
+	if err := validateStruct(&req); err != nil {
+		response.Error(w, r, err)
 		return
 	}
 
 	customer, err := h.service.Login(r.Context(), req.Email, req.Password)
-	switch {
-	case errors.Is(err, service.ErrInvalidCredentials):
-		RespondWithError(w, http.StatusUnauthorized, "Invalid email or password")
-		return
-	case errors.Is(err, service.ErrAccountInactive):
-		RespondWithError(w, http.StatusForbidden, "Account is inactive")
-		return
-	case err != nil:
-		RespondWithInternalError(w, r, err)
+	if err != nil {
+		response.Error(w, r, err)
 		return
 	}
 
 	session, err := h.newSession(customer)
 	if err != nil {
-		RespondWithInternalError(w, r, err)
+		response.Error(w, r, err)
 		return
 	}
-	RespondWithSuccess(w, session)
+	response.OK(w, session)
 }
 
 func (h *AuthHandler) newSession(customer *models.Customer) (SessionResponse, error) {
