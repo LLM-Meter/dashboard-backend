@@ -64,7 +64,11 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	customerService := service.NewCustomerService(customerRepo)
 	pricingService := service.NewPricingService(llmModelRepo)
 	usageEventService := service.NewUsageEventService(usageEventRepo, aggregatorRepo, pricingService)
-	dashboardService := service.NewDashboardService(costQueryRepo, aggregatorRepo, llmModelRepo, overviewCardRepo, timeseriesGraphRepo, topCostByDimensionGraphRepo, usageEventRepo)
+	cardStrategies := service.NewCardStrategyRegistry(
+		service.NewProviderCardStrategy(costQueryRepo),
+		service.NewDimensionCardStrategy(costQueryRepo),
+	)
+	dashboardService := service.NewDashboardService(cardStrategies, costQueryRepo, aggregatorRepo, llmModelRepo, overviewCardRepo, timeseriesGraphRepo, topCostByDimensionGraphRepo, usageEventRepo)
 	llmModelAdminService := service.NewLLMModelAdminService(llmModelRepo, pricingService)
 	maintenanceService := service.NewPartitionMaintenanceService(partitionRepo, service.MaintenanceConfig{
 		UsageEventsRetentionMonths: cfg.Maintenance.UsageEventsRetentionMonths,
@@ -97,7 +101,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		router.NewAuthRouter(handler.NewAuthHandler(customerService, tokenIssuer)),
 		router.NewCustomerRouter(handler.NewCustomerHandler(customerService), authMiddleware),
 		router.NewUsageEventRouter(handler.NewUsageEventHandler(usageEventService), authMiddleware),
-		router.NewDashboardRouter(handler.NewDashboardHandler(dashboardService), authMiddleware),
+		router.NewDashboardRouter(handler.NewDashboardHandler(dashboardService, cardStrategies), authMiddleware),
 		router.NewAdminRouter(handler.NewAdminHandler(llmModelAdminService), adminMiddleware),
 		cfg,
 		logger,

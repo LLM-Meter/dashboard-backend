@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"sort"
 	"strings"
 
@@ -43,6 +42,7 @@ type DashboardService interface {
 }
 
 type dashboardService struct {
+	cardStrategies                    *CardStrategyRegistry
 	costQueryRepository               repository.CostQueryRepository
 	aggregatorRepository              repository.AggregatorRepository
 	llmModelRepository                repository.LLMModelRepository
@@ -53,6 +53,7 @@ type dashboardService struct {
 }
 
 func NewDashboardService(
+	cardStrategies *CardStrategyRegistry,
 	costQueryRepository repository.CostQueryRepository,
 	aggregatorRepository repository.AggregatorRepository,
 	llmModelRepository repository.LLMModelRepository,
@@ -62,6 +63,7 @@ func NewDashboardService(
 	usageEventRepository repository.UsageEventRepository,
 ) DashboardService {
 	return &dashboardService{
+		cardStrategies:                    cardStrategies,
 		costQueryRepository:               costQueryRepository,
 		aggregatorRepository:              aggregatorRepository,
 		llmModelRepository:                llmModelRepository,
@@ -77,15 +79,17 @@ func (s *dashboardService) GetCostOverview(ctx context.Context, customerID int64
 	g, ctx := errgroup.WithContext(ctx)
 	for i, card := range req.Cards {
 		g.Go(func() error {
-			var err error
-			switch card.CardType {
-			case "provider":
-				cards[i], err = s.providerCard(ctx, customerID, req.StartDate, req.EndDate, card.ProviderName)
-			case "dimension":
-				cards[i], err = s.dimensionCard(ctx, customerID, req.StartDate, req.EndDate, card.DimensionName)
-			default:
-				err = fmt.Errorf("invalid card type: %s", card.CardType)
+			strategy, ok := s.cardStrategies.Get(models.OverviewCardType(card.CardType))
+			if !ok {
+				return fmt.Errorf("invalid card type: %s", card.CardType)
 			}
+			var err error
+			cards[i], err = strategy.Build(ctx, CardQuery{
+				CustomerID: customerID,
+				StartDate:  req.StartDate,
+				EndDate:    req.EndDate,
+				Spec:       CostOverviewCardSpec(card),
+			})
 			return err
 		})
 	}
@@ -93,72 +97,6 @@ func (s *dashboardService) GetCostOverview(ctx context.Context, customerID int64
 		return nil, err
 	}
 	return &dtos.CostOverviewResponse{Cards: cards}, nil
-}
-
-func (s *dashboardService) dimensionCard(ctx context.Context, customerID int64, startDate, endDate, dimension string) (dtos.CostOverviewDimensionCardResponse, error) {
-	rows, err := s.costQueryRepository.TopDimensionValues(ctx, customerID, startDate, endDate, dimension)
-	if err != nil {
-		return dtos.CostOverviewDimensionCardResponse{}, err
-	}
-
-	card := dtos.CostOverviewDimensionCardResponse{
-		CardType:            "dimension",
-		Dimension:           dimension,
-		DimensionValueCosts: make([]dtos.CostOverviewDimensionRow, len(rows)),
-	}
-	for i, row := range rows {
-		card.DimensionValueCosts[i] = dtos.CostOverviewDimensionRow{
-			DimensionValue:      row.Value,
-			Cost:                row.Cost,
-			DeltaFromLastPeriod: row.Delta,
-		}
-	}
-	return card, nil
-}
-
-func (s *dashboardService) providerCard(ctx context.Context, customerID int64, startDate, endDate, provider string) (dtos.CostOverviewProviderCardResponse, error) {
-	summary, err := s.costQueryRepository.ProviderSummary(ctx, customerID, startDate, endDate, provider)
-	if err != nil {
-		return dtos.CostOverviewProviderCardResponse{}, err
-	}
-
-	breakdown := make([]dtos.CostOverviewModelCost, len(summary.Models))
-	for i, m := range summary.Models {
-		breakdown[i] = dtos.CostOverviewModelCost{
-			ModelName:           m.Model,
-			TotalCost:           m.Cost,
-			DeltaFromLastPeriod: m.Delta,
-		}
-	}
-	return dtos.CostOverviewProviderCardResponse{
-		CardType:            "provider",
-		ProviderID:          provider,
-		TotalCost:           summary.TotalCost,
-		DeltaFromLastPeriod: summary.Delta,
-		ModelBreakdown:      appendOtherModelCost(summary.TotalCost, breakdown),
-	}, nil
-}
-
-// minOtherModelCost is the smallest unexplained remainder reported as an "other" model row;
-// anything below it is treated as rounding noise.
-const minOtherModelCost = 0.005
-
-// appendOtherModelCost appends an "other" row for provider spend not attributed to a known
-// model of that provider (unpriced models, or model names missing from llm_model).
-func appendOtherModelCost(total float64, breakdown []dtos.CostOverviewModelCost) []dtos.CostOverviewModelCost {
-	other := total
-	for _, m := range breakdown {
-		other -= m.TotalCost
-	}
-	other = math.Round(other*1e6) / 1e6
-	if other < minOtherModelCost {
-		return breakdown
-	}
-	return append(breakdown, dtos.CostOverviewModelCost{
-		ModelName:           "other",
-		TotalCost:           other,
-		DeltaFromLastPeriod: nil,
-	})
 }
 
 // totalCostAggregatorName is the aggregator summed for total spend: every event carries
@@ -337,34 +275,35 @@ func trimmedOrNil(s *string, lower bool) *string {
 	return &v
 }
 
-func validateOverviewCard(req *dtos.CreateOverviewCardRequest) (providerName, groupBy *string, err error) {
+// overviewCardSettingFields names card settings as CreateOverviewCardRequest does.
+var overviewCardSettingFields = CardSettingFields{
+	CardSettingProvider:  "provider_name",
+	CardSettingDimension: "group_by_dimension",
+}
+
+func (s *dashboardService) validateOverviewCard(req *dtos.CreateOverviewCardRequest) (providerName, groupBy *string, err error) {
+	strategy, ok := s.cardStrategies.Get(req.CardType)
+	if !ok {
+		return nil, nil, apperr.Validation(s.cardStrategies.ValidateType("CardType", req.CardType))
+	}
 	providerName = trimmedOrNil(req.ProviderName, true)
 	groupBy = trimmedOrNil(req.GroupByDimension, false)
-	var errs []FieldError
-	switch req.CardType {
-	case models.OverviewCardTypeProvider:
-		if providerName == nil {
-			errs = append(errs, FieldError{Field: "provider_name", Message: "provider_name is required for provider cards"})
-		}
-		if groupBy != nil {
-			errs = append(errs, FieldError{Field: "group_by_dimension", Message: "group_by_dimension must be empty for provider cards"})
-		}
-	case models.OverviewCardTypeDimension:
-		if groupBy == nil {
-			errs = append(errs, FieldError{Field: "group_by_dimension", Message: "group_by_dimension is required for dimension cards"})
-		}
-		if providerName != nil {
-			errs = append(errs, FieldError{Field: "provider_name", Message: "provider_name must be empty for dimension cards"})
-		}
-	}
-	if len(errs) > 0 {
+	spec := CardSpec{Provider: deref(providerName), Dimension: deref(groupBy)}
+	if errs := ValidateCardSettings(strategy, spec, overviewCardSettingFields, "", true); len(errs) > 0 {
 		return nil, nil, apperr.Validation(errs)
 	}
 	return providerName, groupBy, nil
 }
 
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
 func (s *dashboardService) CreateOverviewCard(ctx context.Context, customerID int64, req *dtos.CreateOverviewCardRequest) (*dtos.CreateOverviewCardResponse, error) {
-	providerName, groupBy, err := validateOverviewCard(req)
+	providerName, groupBy, err := s.validateOverviewCard(req)
 	if err != nil {
 		return nil, err
 	}

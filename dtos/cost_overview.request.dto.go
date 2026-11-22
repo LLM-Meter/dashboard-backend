@@ -10,7 +10,7 @@ type CostOverviewRequest struct {
 
 // CostOverviewCard describes a single card to return (provider or dimension).
 type CostOverviewCard struct {
-	CardType      string `json:"card_type" validate:"required,oneof=provider dimension"`
+	CardType      string `json:"card_type" validate:"required"`
 	ProviderName  string `json:"provider_name,omitempty"`  // when card_type=provider
 	DimensionName string `json:"dimension_name,omitempty"` // when card_type=dimension
 }

@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"fmt"
 	"net/http"
 
 	"github.com/LLM-Meter/dashboard-backend/apperr"
@@ -14,11 +13,12 @@ import (
 var errCardCount = apperr.Invalid("Cards must be between 1 and 5")
 
 type DashboardHandler struct {
-	service service.DashboardService
+	service        service.DashboardService
+	cardStrategies *service.CardStrategyRegistry
 }
 
-func NewDashboardHandler(service service.DashboardService) *DashboardHandler {
-	return &DashboardHandler{service: service}
+func NewDashboardHandler(service service.DashboardService, cardStrategies *service.CardStrategyRegistry) *DashboardHandler {
+	return &DashboardHandler{service: service, cardStrategies: cardStrategies}
 }
 
 func (h *DashboardHandler) GetCostOverview(w http.ResponseWriter, r *http.Request) {
@@ -32,14 +32,7 @@ func (h *DashboardHandler) GetCostOverview(w http.ResponseWriter, r *http.Reques
 
 	errs := validateDateRange(req.StartDate, req.EndDate)
 	errs = append(errs, fieldErrors(&req)...)
-	for i, card := range req.Cards {
-		switch {
-		case card.CardType == "provider" && card.ProviderName == "":
-			errs = append(errs, apperr.Field(fmt.Sprintf("cards[%d].provider_name", i), "provider_name is required for provider cards"))
-		case card.CardType == "dimension" && card.DimensionName == "":
-			errs = append(errs, apperr.Field(fmt.Sprintf("cards[%d].dimension_name", i), "dimension_name is required for dimension cards"))
-		}
-	}
+	errs = append(errs, h.cardStrategies.ValidateCostOverviewCards(req.Cards)...)
 	if len(errs) > 0 {
 		response.Error(w, r, apperr.Validation(errs))
 		return
@@ -157,8 +150,9 @@ func (h *DashboardHandler) CreateOverviewCard(w http.ResponseWriter, r *http.Req
 		response.Error(w, r, err)
 		return
 	}
-	if err := validateStruct(&req); err != nil {
-		response.Error(w, r, err)
+	errs := h.cardStrategies.ValidateType("CardType", req.CardType)
+	if errs = append(errs, fieldErrors(&req)...); len(errs) > 0 {
+		response.Error(w, r, apperr.Validation(errs))
 		return
 	}
 

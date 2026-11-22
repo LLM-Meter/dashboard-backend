@@ -3,7 +3,7 @@ package dtos
 import "github.com/LLM-Meter/dashboard-backend/models"
 
 type CreateOverviewCardRequest struct {
-	CardType         models.OverviewCardType `json:"card_type" validate:"required,oneof=provider dimension"`
+	CardType         models.OverviewCardType `json:"card_type" validate:"required"`
 	CardName         string                  `json:"card_name" validate:"required"`
 	ProviderName     *string                 `json:"provider_name,omitempty"`
 	GroupByDimension *string                 `json:"group_by_dimension,omitempty"`
