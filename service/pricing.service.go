@@ -3,7 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -86,7 +86,7 @@ func (s *pricingService) snapshot(ctx context.Context) (map[string][]*models.LLM
 	rows, err := s.repo.ListAll(ctx)
 	if err != nil {
 		if s.loaded {
-			log.Printf("pricing: refresh failed, using previous snapshot: %v", err)
+			slog.WarnContext(ctx, "pricing refresh failed, using previous snapshot", "error", err)
 			s.loadedAt = s.now()
 			return s.byProvider, nil
 		}
