@@ -172,6 +172,11 @@ func TestAggregationAndCostQueries(t *testing.T) {
 		{at: today.Add(2 * time.Hour), feature: "search", cost: 4},
 	})
 
+	registered, err := repository.NewAggregatorRepository(pool).GetAll(ctx, c.ID)
+	if err != nil || len(registered) != 3 {
+		t.Fatalf("aggregators GetAll = %+v, %v; want provider, model, feature", registered, err)
+	}
+
 	aggregations := repository.NewAggregationRepository(pool)
 	if err := aggregations.AggregateCustomer(ctx, c.ID); err != nil {
 		t.Fatal(err)

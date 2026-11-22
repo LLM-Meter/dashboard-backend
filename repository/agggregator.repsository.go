@@ -98,7 +98,10 @@ func (r *aggregatorRepository) GetPossibleValues(ctx context.Context, customerID
 
 func (r *aggregatorRepository) GetAll(ctx context.Context, customerID int64) ([]*models.Aggregator, error) {
 	query := `
-		SELECT * FROM llm_meter.aggregators WHERE customer_id = $1
+		SELECT id, name, display_name, type, customer_id, metric_type
+		FROM llm_meter.aggregators
+		WHERE customer_id = $1
+		ORDER BY id
 	`
 	rows, err := r.db.Query(ctx, query, customerID)
 	if err != nil {
