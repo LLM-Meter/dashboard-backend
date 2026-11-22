@@ -3,16 +3,30 @@ package service
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/LLM-Meter/dashboard-backend/apperr"
 	"github.com/LLM-Meter/dashboard-backend/models"
 )
 
-const maxSpikePercent = 10000.0
+const (
+	maxSpikePercent = 10000.0
+	baselineField   = "settings.baseline"
+)
 
-// CostSpikeAlertStrategy fires when today's cost is a percentage above the daily average
-// of the previous spikeBaselineDays days.
+// spikeBaselines are the baselines a cost spike compares today with: the daily average
+// of the given number of days before today.
+var spikeBaselines = map[models.AlertBaseline]struct {
+	days   int
+	phrase func(baseline string) string
+}{
+	models.AlertBaselineDay:   {1, func(b string) string { return "above yesterday's cost of " + b }},
+	models.AlertBaselineWeek:  {7, func(b string) string { return "above the 7-day daily average of " + b }},
+	models.AlertBaselineMonth: {30, func(b string) string { return "above the 30-day daily average of " + b }},
+}
+
+// CostSpikeAlertStrategy fires when today's cost is a percentage above the rule's baseline.
 type CostSpikeAlertStrategy struct {
 	costs alertCostReader
 }
@@ -44,11 +58,24 @@ func (s *CostSpikeAlertStrategy) Validate(period models.AlertPeriod, settings mo
 	case *v > maxAlertAmount:
 		errs = append(errs, atMost(minDailyCostField, maxAlertAmount))
 	}
-	errs = append(errs, rejectUnusedSettings(typ, settings, "settings.percent", minDailyCostField)...)
+
+	settings.Baseline = models.AlertBaseline(strings.TrimSpace(string(settings.Baseline)))
+	if settings.Baseline == "" {
+		settings.Baseline = models.AlertBaselineWeek
+	} else if _, ok := spikeBaselines[settings.Baseline]; !ok {
+		errs = append(errs, apperr.Field(baselineField, baselineField+" must be one of: day week month"))
+	}
+	errs = append(errs, rejectUnusedSettings(typ, settings, "settings.percent", minDailyCostField, baselineField)...)
 	return period, settings, errs
 }
 
 func (s *CostSpikeAlertStrategy) Evaluate(ctx context.Context, rule *models.AlertRule, now time.Time) (AlertEvaluation, error) {
+	// Rules created before baselines were configurable have none stored and used the 7-day average.
+	spec, ok := spikeBaselines[rule.Settings.Baseline]
+	if !ok {
+		spec = spikeBaselines[models.AlertBaselineWeek]
+	}
+
 	today := utcDate(now)
 	name, value := spendScope(rule.Settings)
 	todayCost, err := s.costs.SumCost(ctx, rule.CustomerID, dateString(today), dateString(today), name, value)
@@ -56,12 +83,12 @@ func (s *CostSpikeAlertStrategy) Evaluate(ctx context.Context, rule *models.Aler
 		return AlertEvaluation{}, err
 	}
 	baselineTotal, err := s.costs.SumCost(ctx, rule.CustomerID,
-		dateString(today.AddDate(0, 0, -spikeBaselineDays)), dateString(today.AddDate(0, 0, -1)), name, value)
+		dateString(today.AddDate(0, 0, -spec.days)), dateString(today.AddDate(0, 0, -1)), name, value)
 	if err != nil {
 		return AlertEvaluation{}, err
 	}
 
-	baseline := baselineTotal / spikeBaselineDays
+	baseline := baselineTotal / float64(spec.days)
 	percent := *rule.Settings.Percent
 	minDailyCost := defaultMinDailyCost
 	if rule.Settings.MinDailyCost != nil {
@@ -76,8 +103,8 @@ func (s *CostSpikeAlertStrategy) Evaluate(ctx context.Context, rule *models.Aler
 		Threshold:   threshold,
 	}
 	if ev.Triggered {
-		ev.Message = fmt.Sprintf("Today's cost %s is %.0f%% above the 7-day daily average of %s.",
-			formatUSD(todayCost), (todayCost/baseline-1)*100, formatUSD(baseline)) + scopeSuffix(rule.Settings)
+		ev.Message = fmt.Sprintf("Today's cost %s is %.0f%% %s.",
+			formatUSD(todayCost), (todayCost/baseline-1)*100, spec.phrase(formatUSD(baseline))) + scopeSuffix(rule.Settings)
 	}
 	return ev, nil
 }

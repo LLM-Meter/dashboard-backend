@@ -69,7 +69,6 @@ const (
 	maxAlertRules        = 50
 	maxScopeDimensionLen = 64
 	maxScopeValueLen     = 256
-	spikeBaselineDays    = 7
 )
 
 // periodStart returns UTC midnight of the first day of p's period containing now.
@@ -171,14 +170,20 @@ func atMost(field string, max float64) apperr.FieldError {
 	return apperr.Field(field, field+" must be at most "+strconv.FormatFloat(max, 'f', -1, 64))
 }
 
-// rejectUnusedSettings reports numeric settings that are set but not among used.
+// rejectUnusedSettings reports type-specific settings that are set but not among used.
 func rejectUnusedSettings(typ models.AlertRuleType, s models.AlertRuleSettings, used ...string) []apperr.FieldError {
 	var errs []apperr.FieldError
+	unused := func(field string) {
+		errs = append(errs, apperr.Field(field, fmt.Sprintf("%s must be empty for %s rules", field, typ)))
+	}
 	for _, setting := range alertAmountSettings {
 		if setting.value(s) == nil || slices.Contains(used, setting.field) {
 			continue
 		}
-		errs = append(errs, apperr.Field(setting.field, fmt.Sprintf("%s must be empty for %s rules", setting.field, typ)))
+		unused(setting.field)
+	}
+	if s.Baseline != "" && !slices.Contains(used, baselineField) {
+		unused(baselineField)
 	}
 	return errs
 }

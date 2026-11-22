@@ -129,29 +129,55 @@ func TestAlertRuleStrategyValidate(t *testing.T) {
 			},
 		},
 		{
-			name:         "spike period empty becomes day and min_daily_cost defaults to 1",
+			name:     "spend with a baseline",
+			strategy: spend,
+			period:   "day",
+			settings: models.AlertRuleSettings{Amount: f64(10), Baseline: "week"},
+			wantErrs: []apperr.FieldError{
+				{Field: "settings.baseline", Message: "settings.baseline must be empty for spend_amount rules"},
+			},
+		},
+		{
+			name:     "budget with a baseline",
+			strategy: budget,
+			period:   "month",
+			settings: models.AlertRuleSettings{BudgetAmount: f64(10), Percent: f64(50), Baseline: "day"},
+			wantErrs: []apperr.FieldError{
+				{Field: "settings.baseline", Message: "settings.baseline must be empty for budget_percent rules"},
+			},
+		},
+		{
+			name:         "spike period empty becomes day, min_daily_cost defaults to 1 and baseline to week",
 			strategy:     spike,
 			settings:     models.AlertRuleSettings{Percent: f64(35), Dimension: "provider", Value: "openai"},
 			wantPeriod:   "day",
-			wantSettings: models.AlertRuleSettings{Percent: f64(35), MinDailyCost: f64(1), Dimension: "provider", Value: "openai"},
+			wantSettings: models.AlertRuleSettings{Percent: f64(35), MinDailyCost: f64(1), Baseline: "week", Dimension: "provider", Value: "openai"},
 		},
 		{
-			name:         "spike keeps day and an explicit zero min_daily_cost",
+			name:         "spike keeps day, an explicit zero min_daily_cost and a trimmed baseline",
 			strategy:     spike,
 			period:       "day",
-			settings:     models.AlertRuleSettings{Percent: f64(10000), MinDailyCost: f64(0)},
+			settings:     models.AlertRuleSettings{Percent: f64(10000), MinDailyCost: f64(0), Baseline: " month "},
 			wantPeriod:   "day",
-			wantSettings: models.AlertRuleSettings{Percent: f64(10000), MinDailyCost: f64(0)},
+			wantSettings: models.AlertRuleSettings{Percent: f64(10000), MinDailyCost: f64(0), Baseline: "month"},
 		},
 		{
-			name:     "spike week, negative min, unused settings",
+			name:         "spike baseline day",
+			strategy:     spike,
+			settings:     models.AlertRuleSettings{Percent: f64(50), Baseline: "day"},
+			wantPeriod:   "day",
+			wantSettings: models.AlertRuleSettings{Percent: f64(50), MinDailyCost: f64(1), Baseline: "day"},
+		},
+		{
+			name:     "spike week, negative min, bad baseline, unused settings",
 			strategy: spike,
 			period:   "week",
-			settings: models.AlertRuleSettings{MinDailyCost: f64(-1), BudgetAmount: f64(1), Amount: f64(2)},
+			settings: models.AlertRuleSettings{MinDailyCost: f64(-1), Baseline: "year", BudgetAmount: f64(1), Amount: f64(2)},
 			wantErrs: []apperr.FieldError{
 				{Field: "Period", Message: "Period must be empty or day for cost_spike rules"},
 				{Field: "settings.percent", Message: "settings.percent is required for cost_spike rules"},
 				{Field: "settings.min_daily_cost", Message: "settings.min_daily_cost must be at least 0"},
+				{Field: "settings.baseline", Message: "settings.baseline must be one of: day week month"},
 				{Field: "settings.budget_amount", Message: "settings.budget_amount must be empty for cost_spike rules"},
 				{Field: "settings.amount", Message: "settings.amount must be empty for cost_spike rules"},
 			},
@@ -311,5 +337,41 @@ func TestCostSpikeEvaluate(t *testing.T) {
 	rule.Settings.MinDailyCost = f64(100)
 	if ev, _ := evaluate(map[string]float64{today: 85.2, baseline: 420}); ev.Triggered {
 		t.Fatalf("today below min_daily_cost: %+v, want not triggered", ev)
+	}
+}
+
+func TestCostSpikeEvaluateBaselines(t *testing.T) {
+	ctx := context.Background()
+	now := mustTime(t, "2026-11-22T13:40:00Z")
+	const today = "2026-11-22..2026-11-22"
+	tests := []struct {
+		baseline    models.AlertBaseline
+		start       string
+		total       float64
+		wantMessage string
+	}{
+		{"day", "2026-11-21", 60, "Today's cost $85.20 is 42% above yesterday's cost of $60.00."},
+		{"week", "2026-11-15", 420, "Today's cost $85.20 is 42% above the 7-day daily average of $60.00."},
+		{"month", "2026-10-23", 1800, "Today's cost $85.20 is 42% above the 30-day daily average of $60.00."},
+		{"", "2026-11-15", 420, "Today's cost $85.20 is 42% above the 7-day daily average of $60.00."},
+	}
+	for _, tt := range tests {
+		t.Run("baseline "+string(tt.baseline), func(t *testing.T) {
+			rule := &models.AlertRule{
+				CustomerID: 3, Type: models.AlertRuleTypeCostSpike, Period: models.AlertPeriodDay,
+				Settings: models.AlertRuleSettings{Percent: f64(35), MinDailyCost: f64(1), Baseline: tt.baseline},
+			}
+			costs := &fakeCostReader{sums: map[string]float64{today: 85.2, tt.start + "..2026-11-21": tt.total}}
+			ev, err := NewCostSpikeAlertStrategy(costs).Evaluate(ctx, rule, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(costs.calls) != 2 || costs.calls[1].start != tt.start || costs.calls[1].end != "2026-11-21" {
+				t.Fatalf("SumCost calls = %+v, want baseline over %s..2026-11-21", costs.calls, tt.start)
+			}
+			if !ev.Triggered || ev.Threshold != 81 || ev.Message != tt.wantMessage {
+				t.Fatalf("got %+v, want triggered at 81 with %q", ev, tt.wantMessage)
+			}
+		})
 	}
 }

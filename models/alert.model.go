@@ -8,6 +8,7 @@ type (
 	AlertPeriod         string
 	AlertStatus         string
 	AlertResolvedReason string
+	AlertBaseline       string
 )
 
 const (
@@ -29,16 +30,21 @@ const (
 	AlertResolvedPeriodEnded      AlertResolvedReason = "period_ended"
 	AlertResolvedConditionCleared AlertResolvedReason = "condition_cleared"
 	AlertResolvedRuleDisabled     AlertResolvedReason = "rule_disabled"
+
+	AlertBaselineDay   AlertBaseline = "day"
+	AlertBaselineWeek  AlertBaseline = "week"
+	AlertBaselineMonth AlertBaseline = "month"
 )
 
 // AlertRuleSettings are a rule's inputs. Which fields apply depends on the rule type.
 type AlertRuleSettings struct {
-	BudgetAmount *float64 `json:"budget_amount,omitempty"`
-	Percent      *float64 `json:"percent,omitempty"`
-	Amount       *float64 `json:"amount,omitempty"`
-	MinDailyCost *float64 `json:"min_daily_cost,omitempty"`
-	Dimension    string   `json:"dimension,omitempty"`
-	Value        string   `json:"value,omitempty"`
+	BudgetAmount *float64      `json:"budget_amount,omitempty"`
+	Percent      *float64      `json:"percent,omitempty"`
+	Amount       *float64      `json:"amount,omitempty"`
+	MinDailyCost *float64      `json:"min_daily_cost,omitempty"`
+	Baseline     AlertBaseline `json:"baseline,omitempty"`
+	Dimension    string        `json:"dimension,omitempty"`
+	Value        string        `json:"value,omitempty"`
 }
 
 type AlertRule struct {
