@@ -29,7 +29,7 @@ func NewAggregationWorker(repo repository.AggregationRepository) *AggregationWor
 }
 
 func (w *AggregationWorker) Work(ctx context.Context, job *river.Job[AggregationArgs]) error {
-	return w.repo.AggregateCustomer(ctx, job.Args.CustomerID)
+	return w.repo.AggregateCustomer(ctx, job.Args.CustomerID, nil)
 }
 
 // AggregationFanoutArgs enqueues one AggregationArgs job per customer. It runs as a

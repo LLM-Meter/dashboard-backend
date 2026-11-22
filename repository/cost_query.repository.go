@@ -25,6 +25,9 @@ type CostQueryRepository interface {
 	DailyByDimension(ctx context.Context, customerID int64, startDate, endDate, dimension string) ([]DailyDimensionCost, error)
 	// TotalsByDimension returns total cost per dimension value, costliest first.
 	TotalsByDimension(ctx context.Context, customerID int64, startDate, endDate, dimension string) ([]DimensionTotal, error)
+	// SumCost returns the cost summed over aggregatorName's rows in [startDate, endDate],
+	// restricted to aggregatorValue when it is non-nil.
+	SumCost(ctx context.Context, customerID int64, startDate, endDate, aggregatorName string, aggregatorValue *string) (float64, error)
 }
 
 type DimensionValueCost struct {
@@ -310,4 +313,20 @@ func (r *costQueryRepository) TotalsByDimension(ctx context.Context, customerID 
 		return nil, fmt.Errorf("error iterating totals by dimension rows: %w", err)
 	}
 	return result, nil
+}
+
+func (r *costQueryRepository) SumCost(ctx context.Context, customerID int64, startDate, endDate, aggregatorName string, aggregatorValue *string) (float64, error) {
+	query := `
+		SELECT COALESCE(SUM(ca.cost), 0)::float8
+		FROM llm_meter.daily_cost_aggregations ca
+		WHERE ca.customer_id = $1::bigint
+		  AND ca.aggregator_name = $2::text
+		  AND ($3::text IS NULL OR ca.aggregator_value = $3::text)
+		  AND ca.date BETWEEN $4::date AND $5::date
+	`
+	var total float64
+	if err := r.db.QueryRow(ctx, query, customerID, aggregatorName, aggregatorValue, startDate, endDate).Scan(&total); err != nil {
+		return 0, fmt.Errorf("failed to sum cost: %w", err)
+	}
+	return total, nil
 }

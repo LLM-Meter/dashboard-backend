@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -11,8 +12,10 @@ import (
 // AggregationRepository rolls raw usage events up into daily_cost_aggregations.
 type AggregationRepository interface {
 	// AggregateCustomer folds the customer's events ingested since its watermark into the
-	// daily totals and advances the watermark, atomically.
-	AggregateCustomer(ctx context.Context, customerID int64) error
+	// daily totals and advances the watermark, atomically. When at least one event was
+	// aggregated, onAggregated runs inside the same transaction before commit; its error
+	// rolls everything back.
+	AggregateCustomer(ctx context.Context, customerID int64, onAggregated func(tx pgx.Tx) error) error
 }
 
 type aggregationRepository struct {
@@ -86,10 +89,11 @@ UPDATE llm_meter.aggregation_watermark
 SET last_processed_ingested_at = COALESCE(
         (SELECT MAX(ingested_at) FROM selected_events),
         last_processed_ingested_at)
-WHERE customer_id = $1 AND aggregation_name = 'daily_cost_aggregations';
+WHERE customer_id = $1 AND aggregation_name = 'daily_cost_aggregations'
+RETURNING (SELECT COUNT(*) FROM selected_events);
 `
 
-func (r *aggregationRepository) AggregateCustomer(ctx context.Context, customerID int64) error {
+func (r *aggregationRepository) AggregateCustomer(ctx context.Context, customerID int64, onAggregated func(tx pgx.Tx) error) error {
 	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
 	if err != nil {
 		return fmt.Errorf("failed to begin transaction: %w", err)
@@ -98,8 +102,16 @@ func (r *aggregationRepository) AggregateCustomer(ctx context.Context, customerI
 		_ = tx.Rollback(ctx)
 	}()
 
-	if _, err := tx.Exec(ctx, aggregationQuery, customerID); err != nil {
+	// No row means the customer has no watermark, so nothing was aggregated.
+	var aggregated int64
+	err = tx.QueryRow(ctx, aggregationQuery, customerID).Scan(&aggregated)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("failed to aggregate customer %d: %w", customerID, err)
+	}
+	if aggregated > 0 && onAggregated != nil {
+		if err := onAggregated(tx); err != nil {
+			return fmt.Errorf("after aggregating customer %d: %w", customerID, err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("failed to commit transaction: %w", err)
