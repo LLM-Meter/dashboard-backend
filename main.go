@@ -54,9 +54,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	aggregatorRepo := repository.NewAggregatorRepository(pool)
 	llmModelRepo := repository.NewLLMModelRepository(pool)
 	aggregationWatermarkRepo := repository.NewAggregationWatermarkRepository(pool)
-	overviewCardRepo := repository.NewOverviewCardRepository(pool)
-	timeseriesGraphRepo := repository.NewTimeseriesGraphRepository(pool)
-	topCostByDimensionGraphRepo := repository.NewTopCostByDimensionGraphRepository(pool)
+	dashboardWidgetRepo := repository.NewDashboardWidgetRepository(pool)
 	costQueryRepo := repository.NewCostQueryRepository(pool)
 	aggregationRepo := repository.NewAggregationRepository(pool)
 	partitionRepo := repository.NewPartitionRepository(pool)
@@ -64,7 +62,14 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	customerService := service.NewCustomerService(customerRepo)
 	pricingService := service.NewPricingService(llmModelRepo)
 	usageEventService := service.NewUsageEventService(usageEventRepo, aggregatorRepo, pricingService)
-	dashboardService := service.NewDashboardService(costQueryRepo, aggregatorRepo, llmModelRepo, overviewCardRepo, timeseriesGraphRepo, topCostByDimensionGraphRepo, usageEventRepo)
+	widgets := service.NewWidgetStrategyRegistry(
+		service.NewProviderCardStrategy(costQueryRepo),
+		service.NewDimensionCardStrategy(costQueryRepo),
+		service.NewTotalCostTimeseriesStrategy(costQueryRepo),
+		service.NewDimensionTimeseriesStrategy(costQueryRepo, aggregatorRepo),
+		service.NewTopCostByDimensionStrategy(costQueryRepo, aggregatorRepo),
+	)
+	dashboardService := service.NewDashboardService(widgets, dashboardWidgetRepo, aggregatorRepo, llmModelRepo, usageEventRepo)
 	llmModelAdminService := service.NewLLMModelAdminService(llmModelRepo, pricingService)
 	maintenanceService := service.NewPartitionMaintenanceService(partitionRepo, service.MaintenanceConfig{
 		UsageEventsRetentionMonths: cfg.Maintenance.UsageEventsRetentionMonths,

@@ -295,40 +295,38 @@ curl "http://localhost:8080/api/v1/dashboard/total-cost-timeseries?start_date=20
   -H "Authorization: Bearer YOUR_SESSION_TOKEN"
 ```
 
-### Cost per day by dimension — `GET /api/v1/dashboard/ai-cost-timeseries-by-dimension`
+### Dashboard widgets — `/api/v1/dashboard/widgets`
+
+Every card and chart on the dashboard is a saved widget. `kind` is the section, `type` how its numbers
+are built, and `settings` the type's inputs:
+
+| kind | type | settings |
+|---|---|---|
+| `overview_card` | `provider` | `{"provider": "openai"}` |
+| `overview_card` | `dimension` | `{"dimension": "feature"}` |
+| `timeseries_graph` | `by_dimension` | `{"dimension": "feature"}` |
+| `top_cost_by_dimension_graph` | `top_cost_by_dimension` | `{"dimension": "model"}` |
 
 ```bash
-curl "http://localhost:8080/api/v1/dashboard/ai-cost-timeseries-by-dimension?start_date=2026-11-01&end_date=2026-11-21&dimension=feature" \
-  -H "Authorization: Bearer YOUR_SESSION_TOKEN"
-```
-
-Days are ascending and every day lists the same values in the same order (highest total spend first).
-
-### Total cost by dimension — `GET /api/v1/dashboard/total-ai-cost-by-dimension`
-
-```bash
-curl "http://localhost:8080/api/v1/dashboard/total-ai-cost-by-dimension?start_date=2026-11-01&end_date=2026-11-21&dimension=model" \
-  -H "Authorization: Bearer YOUR_SESSION_TOKEN"
-```
-
-### Overview cards — `POST /api/v1/dashboard/cost-overview`
-
-Takes a JSON body because it carries a list of 1–5 card specs:
-
-```bash
-curl -X POST http://localhost:8080/api/v1/dashboard/cost-overview \
+# Save a widget (index is optional: defaults to after the last widget of its kind)
+curl -X POST http://localhost:8080/api/v1/dashboard/widgets \
   -H "Authorization: Bearer YOUR_SESSION_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{
-    "start_date": "2026-11-01",
-    "end_date": "2026-11-21",
-    "cards": [
-      { "card_type": "provider", "provider_name": "openai" },
-      { "card_type": "dimension", "dimension_name": "feature" }
-    ]
-  }'
+  -d '{"kind": "overview_card", "type": "provider", "name": "OpenAI Total Spend", "settings": {"provider": "openai"}}'
+
+# List saved widgets (ordered by kind, then index)
+curl http://localhost:8080/api/v1/dashboard/widgets -H "Authorization: Bearer YOUR_SESSION_TOKEN"
+
+# Numbers for one widget
+curl "http://localhost:8080/api/v1/dashboard/widgets/1/data?start_date=2026-11-01&end_date=2026-11-21" \
+  -H "Authorization: Bearer YOUR_SESSION_TOKEN"
+
+# Remove a widget
+curl -X DELETE http://localhost:8080/api/v1/dashboard/widgets/1 -H "Authorization: Bearer YOUR_SESSION_TOKEN"
 ```
 
+The data response depends on the type; see `api-contracts/widgets.js`. Timeseries days are ascending and
+every day lists the same values in the same order (highest total spend first). On cards,
 `delta_from_last_period` compares with the period of the same length immediately before and is `null`
 when that period had no spend.
 

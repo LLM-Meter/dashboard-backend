@@ -149,61 +149,62 @@ CREATE TABLE IF NOT EXISTS llm_meter.aggregation_watermark (
 CREATE INDEX IF NOT EXISTS idx_watermark_customer ON llm_meter.aggregation_watermark(customer_id, aggregation_name);
 
 -- ============================================================================
--- 7. OVERVIEW CARDS TABLE (dashboard layout)
+-- 7. DASHBOARD WIDGETS TABLE (dashboard layout)
 -- ============================================================================
-CREATE TABLE IF NOT EXISTS llm_meter.overview_cards (
+-- One row per saved widget. kind is the dashboard section; type picks the widget
+-- strategy within it. settings holds the type's inputs, e.g. {"provider": "openai"} or
+-- {"dimension": "feature"}; the application validates them per type.
+CREATE TABLE IF NOT EXISTS llm_meter.dashboard_widgets (
     id BIGSERIAL PRIMARY KEY,
     customer_id BIGINT NOT NULL REFERENCES llm_meter.customers(id) ON DELETE CASCADE,
-    card_type VARCHAR(50) NOT NULL CHECK (card_type IN ('provider', 'dimension')),
-    card_name VARCHAR(255) NOT NULL,
-    provider_name VARCHAR(64),
-    group_by_dimension VARCHAR(255),
+    kind VARCHAR(64) NOT NULL CHECK (kind IN ('overview_card', 'timeseries_graph', 'top_cost_by_dimension_graph')),
+    type VARCHAR(64) NOT NULL,
+    name VARCHAR(255) NOT NULL,
+    settings JSONB NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(settings) = 'object'),
     index INTEGER NOT NULL,
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
-    UNIQUE (customer_id, index),
-    CHECK (
-        (card_type = 'provider'  AND provider_name IS NOT NULL AND group_by_dimension IS NULL) OR
-        (card_type = 'dimension' AND group_by_dimension IS NOT NULL AND provider_name IS NULL)
-    )
+    UNIQUE (customer_id, kind, index)
 );
 
-CREATE INDEX IF NOT EXISTS idx_overview_cards_customer_id ON llm_meter.overview_cards(customer_id);
+CREATE INDEX IF NOT EXISTS idx_dashboard_widgets_customer_id ON llm_meter.dashboard_widgets(customer_id);
+
+-- Move widgets from the per-kind tables used before dashboard_widgets, then drop them.
+-- Timeseries graphs without a dimension are not copied: the dashboard never showed
+-- them (its total cost chart is fixed).
+DO $$
+BEGIN
+    IF to_regclass('llm_meter.overview_cards') IS NOT NULL THEN
+        INSERT INTO llm_meter.dashboard_widgets (customer_id, kind, type, name, settings, index, created_at, updated_at)
+        SELECT customer_id, 'overview_card', card_type, card_name,
+               jsonb_strip_nulls(jsonb_build_object('provider', provider_name, 'dimension', group_by_dimension)),
+               index, created_at, updated_at
+        FROM llm_meter.overview_cards;
+        DROP TABLE llm_meter.overview_cards;
+    END IF;
+
+    IF to_regclass('llm_meter.timeseries_graphs') IS NOT NULL THEN
+        INSERT INTO llm_meter.dashboard_widgets (customer_id, kind, type, name, settings, index, created_at, updated_at)
+        SELECT customer_id, 'timeseries_graph', 'by_dimension', graph_name,
+               jsonb_build_object('dimension', group_by_dimension),
+               index, created_at, updated_at
+        FROM llm_meter.timeseries_graphs
+        WHERE group_by_dimension IS NOT NULL;
+        DROP TABLE llm_meter.timeseries_graphs;
+    END IF;
+
+    IF to_regclass('llm_meter.top_cost_by_dimension_graphs') IS NOT NULL THEN
+        INSERT INTO llm_meter.dashboard_widgets (customer_id, kind, type, name, settings, index, created_at, updated_at)
+        SELECT customer_id, 'top_cost_by_dimension_graph', 'top_cost_by_dimension', graph_name,
+               jsonb_build_object('dimension', group_by_dimension),
+               index, created_at, updated_at
+        FROM llm_meter.top_cost_by_dimension_graphs;
+        DROP TABLE llm_meter.top_cost_by_dimension_graphs;
+    END IF;
+END $$;
 
 -- ============================================================================
--- 8. TIMESERIES GRAPHS TABLE (dashboard layout)
--- ============================================================================
-CREATE TABLE IF NOT EXISTS llm_meter.timeseries_graphs (
-    id BIGSERIAL PRIMARY KEY,
-    customer_id BIGINT NOT NULL REFERENCES llm_meter.customers(id) ON DELETE CASCADE,
-    graph_name VARCHAR(255) NOT NULL,
-    group_by_dimension VARCHAR(255),
-    index INTEGER NOT NULL,
-    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
-    UNIQUE (customer_id, index)
-);
-
-CREATE INDEX IF NOT EXISTS idx_timeseries_graphs_customer_id ON llm_meter.timeseries_graphs(customer_id);
-
--- ============================================================================
--- 9. TOP COST BY DIMENSION GRAPHS TABLE (dashboard layout)
--- ============================================================================
-CREATE TABLE IF NOT EXISTS llm_meter.top_cost_by_dimension_graphs (
-    id BIGSERIAL PRIMARY KEY,
-    customer_id BIGINT NOT NULL REFERENCES llm_meter.customers(id) ON DELETE CASCADE,
-    graph_name VARCHAR(255) NOT NULL,
-    group_by_dimension VARCHAR(255) NOT NULL,
-    index INTEGER NOT NULL,
-    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
-    UNIQUE (customer_id, index)
-);
-
-CREATE INDEX IF NOT EXISTS idx_top_cost_by_dimension_graphs_customer_id ON llm_meter.top_cost_by_dimension_graphs(customer_id);
-
--- ============================================================================
--- 10. CREATE INITIAL PARTITIONS
+-- 8. CREATE INITIAL PARTITIONS
 -- ============================================================================
 
 -- Usage events partitions (previous month + current + next 2 months)
@@ -249,7 +250,7 @@ BEGIN
 END $$;
 
 -- ============================================================================
--- 11. TRIGGERS
+-- 9. TRIGGERS
 -- ============================================================================
 
 CREATE OR REPLACE FUNCTION llm_meter.update_updated_at_column()

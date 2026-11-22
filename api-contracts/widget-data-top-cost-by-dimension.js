@@ -1,11 +1,11 @@
-// GET /api/v1/dashboard/total-ai-cost-by-dimension?start_date=2026-02-01&end_date=2026-02-15&dimension=provider
+// GET /api/v1/dashboard/widgets/{id}/data?start_date=2026-02-01&end_date=2026-02-15
+// For widgets of kind "top_cost_by_dimension_graph" (here settings.dimension = "provider").
 // Ordered by total_cost desc (ties by name), followed by the aggregator's possible values with no spend.
 
 request = {
     query: {
         "start_date": "2026-02-01",
-        "end_date": "2026-02-15",
-        "dimension": "provider"
+        "end_date": "2026-02-15"
     }
 }
 
