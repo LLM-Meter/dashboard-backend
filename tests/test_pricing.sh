@@ -218,14 +218,23 @@ else
   expect "patch unknown model → 404" "$STATUS" "404"
 
   step "10. Provider card does not double gpt-4o after a second price version"
-  request POST "$API/dashboard/cost-overview" "{
-    \"start_date\": \"$TODAY\", \"end_date\": \"$TODAY\",
-    \"cards\": [ { \"card_type\": \"provider\", \"provider_name\": \"openai\" } ]
+  request POST "$API/dashboard/widgets" "{
+    \"kind\": \"overview_card\", \"type\": \"provider\", \"name\": \"OpenAI spend\",
+    \"settings\": { \"provider\": \"openai\" }
   }" "${SESSION[@]}"
+  expect "create widget → 201" "$STATUS" "201"
+  WIDGET_ID=$(echo "$BODY" | jq -r '.data.widget.id')
+
+  request GET "$API/dashboard/widgets/$WIDGET_ID/data?start_date=$TODAY&end_date=$TODAY" "" "${SESSION[@]}"
   expect "status code" "$STATUS" "200"
-  echo "$BODY" | jq -c '.data.cards[0]'
+  echo "$BODY" | jq -c '.data'
   expect "gpt-4o model cost" \
-    "$(echo "$BODY" | jq -r '.data.cards[0].model_breakdown[] | select(.model_name == "gpt-4o") | .total_cost')" "0.02"
+    "$(echo "$BODY" | jq -r '.data.model_breakdown[] | select(.model_name == "gpt-4o") | .total_cost')" "0.02"
+
+  request DELETE "$API/dashboard/widgets/$WIDGET_ID" "" "${SESSION[@]}"
+  expect "delete widget → 204" "$STATUS" "204"
+  request GET "$API/dashboard/widgets/$WIDGET_ID/data?start_date=$TODAY&end_date=$TODAY" "" "${SESSION[@]}"
+  expect "deleted widget data → 404" "$STATUS" "404"
 fi
 
 echo ""

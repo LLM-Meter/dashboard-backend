@@ -29,12 +29,12 @@ func (*DimensionTimeseriesStrategy) RequiredSettings() []WidgetSetting {
 }
 
 func (s *DimensionTimeseriesStrategy) Build(ctx context.Context, q WidgetQuery) (dtos.WidgetResponse, error) {
-	possibleValues, err := s.aggregators.GetPossibleValues(ctx, q.CustomerID, q.Spec.Dimension)
+	possibleValues, err := s.aggregators.GetPossibleValues(ctx, q.CustomerID, q.Settings.Dimension)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get possible values for dimension %s: %w", q.Spec.Dimension, err)
+		return nil, fmt.Errorf("failed to get possible values for dimension %s: %w", q.Settings.Dimension, err)
 	}
 
-	rows, err := s.costQueries.DailyByDimension(ctx, q.CustomerID, q.StartDate, q.EndDate, q.Spec.Dimension)
+	rows, err := s.costQueries.DailyByDimension(ctx, q.CustomerID, q.StartDate, q.EndDate, q.Settings.Dimension)
 	if err != nil {
 		return nil, err
 	}

@@ -1,12 +1,12 @@
-// GET /api/v1/dashboard/ai-cost-timeseries-by-dimension?start_date=2026-02-01&end_date=2026-02-15&dimension=provider
+// GET /api/v1/dashboard/widgets/{id}/data?start_date=2026-02-01&end_date=2026-02-15
+// For widgets of kind "timeseries_graph", type "by_dimension" (here settings.dimension = "provider").
 // Days are ascending. Every day lists every value in the same order: values with spend by total cost
 // (desc, ties by name), then the aggregator's remaining possible values. Missing costs are 0.
 
 request = {
     query: {
         "start_date": "2026-02-01",
-        "end_date": "2026-02-15",
-        "dimension": "provider"
+        "end_date": "2026-02-15"
     }
 }
 

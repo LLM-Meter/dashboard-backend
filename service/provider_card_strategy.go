@@ -26,7 +26,7 @@ func (*ProviderCardStrategy) RequiredSettings() []WidgetSetting {
 }
 
 func (s *ProviderCardStrategy) Build(ctx context.Context, q WidgetQuery) (dtos.WidgetResponse, error) {
-	summary, err := s.costQueries.ProviderSummary(ctx, q.CustomerID, q.StartDate, q.EndDate, q.Spec.Provider)
+	summary, err := s.costQueries.ProviderSummary(ctx, q.CustomerID, q.StartDate, q.EndDate, q.Settings.Provider)
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +41,7 @@ func (s *ProviderCardStrategy) Build(ctx context.Context, q WidgetQuery) (dtos.W
 	}
 	return dtos.CostOverviewProviderCardResponse{
 		CardType:            string(WidgetTypeProviderCard),
-		ProviderID:          q.Spec.Provider,
+		ProviderID:          q.Settings.Provider,
 		TotalCost:           summary.TotalCost,
 		DeltaFromLastPeriod: summary.Delta,
 		ModelBreakdown:      appendOtherModelCost(summary.TotalCost, breakdown),

@@ -11,7 +11,7 @@ import (
 // exactly one provider tag, so this row set sums to true total spend.
 const totalCostAggregatorName = "provider"
 
-// TotalCostTimeseriesStrategy builds daily total spend (a timeseries graph without a dimension).
+// TotalCostTimeseriesStrategy builds daily total spend (the fixed total cost chart).
 type TotalCostTimeseriesStrategy struct {
 	costQueries repository.CostQueryRepository
 }
@@ -20,7 +20,7 @@ func NewTotalCostTimeseriesStrategy(costQueries repository.CostQueryRepository) 
 	return &TotalCostTimeseriesStrategy{costQueries: costQueries}
 }
 
-func (*TotalCostTimeseriesStrategy) Kind() WidgetKind { return WidgetKindTimeseriesGraph }
+func (*TotalCostTimeseriesStrategy) Kind() WidgetKind { return WidgetKindTotalCostChart }
 
 func (*TotalCostTimeseriesStrategy) Type() WidgetType { return WidgetTypeTotalCostTimeseries }
 

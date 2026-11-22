@@ -54,9 +54,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	aggregatorRepo := repository.NewAggregatorRepository(pool)
 	llmModelRepo := repository.NewLLMModelRepository(pool)
 	aggregationWatermarkRepo := repository.NewAggregationWatermarkRepository(pool)
-	overviewCardRepo := repository.NewOverviewCardRepository(pool)
-	timeseriesGraphRepo := repository.NewTimeseriesGraphRepository(pool)
-	topCostByDimensionGraphRepo := repository.NewTopCostByDimensionGraphRepository(pool)
+	dashboardWidgetRepo := repository.NewDashboardWidgetRepository(pool)
 	costQueryRepo := repository.NewCostQueryRepository(pool)
 	aggregationRepo := repository.NewAggregationRepository(pool)
 	partitionRepo := repository.NewPartitionRepository(pool)
@@ -71,7 +69,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		service.NewDimensionTimeseriesStrategy(costQueryRepo, aggregatorRepo),
 		service.NewTopCostByDimensionStrategy(costQueryRepo, aggregatorRepo),
 	)
-	dashboardService := service.NewDashboardService(widgets, aggregatorRepo, llmModelRepo, overviewCardRepo, timeseriesGraphRepo, topCostByDimensionGraphRepo, usageEventRepo)
+	dashboardService := service.NewDashboardService(widgets, dashboardWidgetRepo, aggregatorRepo, llmModelRepo, usageEventRepo)
 	llmModelAdminService := service.NewLLMModelAdminService(llmModelRepo, pricingService)
 	maintenanceService := service.NewPartitionMaintenanceService(partitionRepo, service.MaintenanceConfig{
 		UsageEventsRetentionMonths: cfg.Maintenance.UsageEventsRetentionMonths,
@@ -104,7 +102,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		router.NewAuthRouter(handler.NewAuthHandler(customerService, tokenIssuer)),
 		router.NewCustomerRouter(handler.NewCustomerHandler(customerService), authMiddleware),
 		router.NewUsageEventRouter(handler.NewUsageEventHandler(usageEventService), authMiddleware),
-		router.NewDashboardRouter(handler.NewDashboardHandler(dashboardService, widgets), authMiddleware),
+		router.NewDashboardRouter(handler.NewDashboardHandler(dashboardService), authMiddleware),
 		router.NewAdminRouter(handler.NewAdminHandler(llmModelAdminService), adminMiddleware),
 		cfg,
 		logger,

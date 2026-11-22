@@ -165,9 +165,7 @@ flowchart TB
         usage_events_processing_state["usage_events_processing_state<br/>(unused)"]
     end
     subgraph G6["Group 6 - Dashboard layout"]
-        overview_cards
-        timeseries_graphs
-        top_cost_by_dimension_graphs
+        dashboard_widgets
     end
 ```
 
@@ -179,9 +177,7 @@ erDiagram
     customers ||--o{ aggregators : "uses tag names"
     customers ||--o{ daily_cost_aggregations : "has totals"
     customers ||--|| aggregation_watermark : "has one bookmark"
-    customers ||--o{ overview_cards : "saved cards"
-    customers ||--o{ timeseries_graphs : "saved charts"
-    customers ||--o{ top_cost_by_dimension_graphs : "saved charts"
+    customers ||--o{ dashboard_widgets : "saved cards and charts"
     aggregators ||--o{ daily_cost_aggregations : "describes"
     llm_model ||..o{ usage_events : "prices (looked up, no FK)"
 ```
@@ -316,20 +312,21 @@ events (double counting) or have to recompute everything.
 
 > **Planned change (002):** deleted.
 
-### Group 6 — dashboard layout tables
+### Group 6 — dashboard layout table
 
-- `overview_cards` — which summary cards a user added at the top of the dashboard
-(e.g. "OpenAI total spend", "Top features").
-- `timeseries_graphs` — which "cost over time, split by X" charts they added.
-- `top_cost_by_dimension_graphs` — which "top cost drivers by X" bar charts they added.
-- **Why:** each customer builds their own dashboard; these tables remember it. They store **settings only**,
+- `dashboard_widgets` — every card and chart a user added, one row each. `kind` is the section of the
+page (`overview_card`, `timeseries_graph`, `top_cost_by_dimension_graph`); `type` picks how its numbers are
+built (e.g. `provider`, `dimension`, `by_dimension`, `top_cost_by_dimension`); `settings` holds that type's
+inputs (`{"provider": "openai"}` or `{"dimension": "feature"}`); `index` is the position within its kind.
+- **Why:** each customer builds their own dashboard; this table remembers it. It stores **settings only**,
 never numbers. Numbers are always computed fresh from `daily_cost_aggregations`.
-- Columns: `card_type`/`graph_name`, `group_by_dimension` (which tag), `index` (position on the page).
+- In Go, each `type` is a `WidgetStrategy` (`service/*_strategy.go`) registered in `main.go`; the strategy
+declares which settings it needs and builds the widget's numbers.
 
-| id | customer_id | card_type | card_name | group_by_dimension | index |
-|---|---|---|---|---|---|
-| 1 | 7 | provider | openai Total Spend | *(empty)* | 0 |
-| 2 | 7 | dimension | Top feature | feature | 1 |
+| id | customer_id | kind | type | name | settings | index |
+|---|---|---|---|---|---|---|
+| 1 | 7 | overview_card | provider | OpenAI total spend | {"provider": "openai"} | 0 |
+| 2 | 7 | timeseries_graph | by_dimension | Cost by Feature | {"dimension": "feature"} | 0 |
 
 ### River's own tables
 
@@ -459,17 +456,13 @@ sequenceDiagram
     participant API as Go API
     participant DB as Postgres
 
-    U->>API: GET /dashboard/overview-cards (which cards did I add?)
-    API->>DB: SELECT from overview_cards
-    DB-->>U: [OpenAI total spend, Top feature]
-    U->>API: GET /dashboard/timeseries-graphs, /top-cost-by-dimension-graphs
-    DB-->>U: [Cost by feature], [Top drivers by customer]
+    U->>API: GET /dashboard/widgets (which cards and charts did I add?)
+    API->>DB: SELECT from dashboard_widgets
+    DB-->>U: [OpenAI total spend, Top feature, Cost by feature, Top drivers by customer]
 
     par one request per widget
-        U->>API: cost-overview (both cards in one request)
-        U->>API: total-cost-timeseries
-        U->>API: ai-cost-timeseries-by-dimension (feature)
-        U->>API: total-ai-cost-by-dimension (customer)
+        U->>API: GET /dashboard/widgets/{id}/data (for each widget)
+        U->>API: total-cost-timeseries (the fixed total cost chart)
     end
     API->>DB: each reads only daily_cost_aggregations
     DB-->>U: numbers → cards and charts render
@@ -477,13 +470,11 @@ sequenceDiagram
 
 Two kinds of requests:
 
-1. **"What's on my dashboard?"** — read the layout tables (Group 6).
+1. **"What's on my dashboard?"** — read the layout table (Group 6).
 2. **"What are the numbers?"** — read `daily_cost_aggregations` (Group 4) for the chosen date range.
 
 The raw `usage_events` table is **never** read by the dashboard.
 
-> **Planned change (002):** today the frontend sends these number requests as `GET` with a JSON body, which browsers
-> block. They become `GET` with `?start_date=...&end_date=...` (and `POST` for cost-overview).
 
 ### The whole journey on one page
 
@@ -493,7 +484,7 @@ flowchart TB
     B --> C["3. Price it with llm_model,<br/>register tag names in aggregators,<br/>save row in usage_events"]
     C --> D["4a. Job creator: queue a job per customer"]
     D --> E["4b. Worker: events after bookmark →<br/>one row per tag → add to daily_cost_aggregations →<br/>move bookmark"]
-    E --> F["5. Dashboard reads layout tables +<br/>daily_cost_aggregations"]
+    E --> F["5. Dashboard reads dashboard_widgets +<br/>daily_cost_aggregations"]
 ```
 
 ---

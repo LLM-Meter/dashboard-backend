@@ -3,24 +3,30 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/LLM-Meter/dashboard-backend/apperr"
 	"github.com/LLM-Meter/dashboard-backend/dtos"
+	"github.com/LLM-Meter/dashboard-backend/models"
 )
 
-// WidgetKind is where a widget lives on the dashboard; each kind has its own saved
-// config table and positions.
-type WidgetKind string
+type (
+	WidgetKind = models.WidgetKind
+	WidgetType = models.WidgetType
+)
 
 const (
 	WidgetKindOverviewCard            WidgetKind = "overview_card"
 	WidgetKindTimeseriesGraph         WidgetKind = "timeseries_graph"
 	WidgetKindTopCostByDimensionGraph WidgetKind = "top_cost_by_dimension_graph"
+	// WidgetKindTotalCostChart is the dashboard's fixed total cost chart; it is never saved.
+	WidgetKindTotalCostChart WidgetKind = "total_cost_chart"
 )
 
-// WidgetType is one widget within a kind. Overview card types match models.OverviewCardType.
-type WidgetType string
+// savedWidgetKinds are the kinds customers can save, in the order errors list them.
+// They must match the kind CHECK on llm_meter.dashboard_widgets.
+var savedWidgetKinds = []WidgetKind{WidgetKindOverviewCard, WidgetKindTimeseriesGraph, WidgetKindTopCostByDimensionGraph}
 
 const (
 	WidgetTypeProviderCard        WidgetType = "provider"
@@ -30,8 +36,7 @@ const (
 	WidgetTypeTopCostByDimension  WidgetType = "top_cost_by_dimension"
 )
 
-// WidgetSetting is one user-chosen input of a widget. Each request names it in its
-// own field (see WidgetSettingFields).
+// WidgetSetting is one input of a widget, stored in models.WidgetSettings.
 type WidgetSetting int
 
 const (
@@ -42,13 +47,15 @@ const (
 // allWidgetSettings lists every setting, in the order validation errors are reported.
 var allWidgetSettings = []WidgetSetting{WidgetSettingProvider, WidgetSettingDimension}
 
-// WidgetSpec holds a widget's settings. Empty means not set.
-type WidgetSpec struct {
-	Provider  string
-	Dimension string
+// widgetSettingFields names each setting as the create-widget request does.
+var widgetSettingFields = map[WidgetSetting]string{
+	WidgetSettingProvider:  "settings.provider",
+	WidgetSettingDimension: "settings.dimension",
 }
 
-func (s WidgetSpec) value(setting WidgetSetting) string {
+const maxWidgetSettingLength = 64
+
+func settingValue(s models.WidgetSettings, setting WidgetSetting) string {
 	switch setting {
 	case WidgetSettingProvider:
 		return s.Provider
@@ -63,7 +70,7 @@ type WidgetQuery struct {
 	CustomerID int64
 	StartDate  string
 	EndDate    string
-	Spec       WidgetSpec
+	Settings   models.WidgetSettings
 }
 
 // WidgetStrategy builds one widget type. Adding a widget means writing one
@@ -71,7 +78,7 @@ type WidgetQuery struct {
 type WidgetStrategy interface {
 	Kind() WidgetKind
 	Type() WidgetType
-	// RequiredSettings lists the settings the widget needs; every other setting is unused.
+	// RequiredSettings lists the settings the widget needs; every other setting must be empty.
 	RequiredSettings() []WidgetSetting
 	// Build computes the widget's data for the query's date range.
 	Build(ctx context.Context, q WidgetQuery) (dtos.WidgetResponse, error)
@@ -109,32 +116,46 @@ func (r *WidgetStrategyRegistry) Get(kind WidgetKind, typ WidgetType) (WidgetStr
 	return s, ok
 }
 
-// ValidateType returns an error for an unknown, non-empty type of kind; field is the
-// request field holding it. An empty type is left to the `required` struct tag.
-func (r *WidgetStrategyRegistry) ValidateType(kind WidgetKind, field string, typ WidgetType) []apperr.FieldError {
-	if typ == "" {
-		return nil
+// ValidateNewWidget checks a widget a customer wants to save and returns its settings
+// trimmed (provider also lowercased).
+func (r *WidgetStrategyRegistry) ValidateNewWidget(kind WidgetKind, typ WidgetType, settings models.WidgetSettings) (models.WidgetSettings, error) {
+	if !slices.Contains(savedWidgetKinds, kind) {
+		names := make([]string, len(savedWidgetKinds))
+		for i, k := range savedWidgetKinds {
+			names[i] = string(k)
+		}
+		return settings, apperr.Validation([]apperr.FieldError{apperr.Field("Kind", "Kind must be one of: "+strings.Join(names, " "))})
 	}
-	if _, ok := r.Get(kind, typ); ok {
-		return nil
+	strategy, ok := r.Get(kind, typ)
+	if !ok {
+		return settings, apperr.Validation([]apperr.FieldError{apperr.Field("Type",
+			fmt.Sprintf("Type must be one of: %s (for %s)", strings.Join(r.types[kind], " "), kind))})
 	}
-	return []apperr.FieldError{apperr.Field(field, fmt.Sprintf("%s must be one of: %s", field, strings.Join(r.types[kind], " ")))}
+
+	settings = models.WidgetSettings{
+		Provider:  strings.ToLower(strings.TrimSpace(settings.Provider)),
+		Dimension: strings.TrimSpace(settings.Dimension),
+	}
+	errs := ValidateWidgetSettings(strategy, settings, true)
+	for _, setting := range allWidgetSettings {
+		if field := widgetSettingFields[setting]; len(settingValue(settings, setting)) > maxWidgetSettingLength {
+			errs = append(errs, apperr.Field(field, fmt.Sprintf("%s must be at most %d characters", field, maxWidgetSettingLength)))
+		}
+	}
+	if len(errs) > 0 {
+		return settings, apperr.Validation(errs)
+	}
+	return settings, nil
 }
 
-// defaultWidgetSettingFields names settings when no request-specific names apply.
-var defaultWidgetSettingFields = WidgetSettingFields{
-	WidgetSettingProvider:  "provider_name",
-	WidgetSettingDimension: "dimension",
-}
-
-// Build runs the strategy for kind and type. Handlers validate requests first; the
-// settings check here only guards against callers that skip it.
+// Build runs the strategy for kind and type. Saved widgets were validated when
+// created; the settings check here guards against rows or callers that skip it.
 func (r *WidgetStrategyRegistry) Build(ctx context.Context, kind WidgetKind, typ WidgetType, q WidgetQuery) (dtos.WidgetResponse, error) {
 	strategy, ok := r.Get(kind, typ)
 	if !ok {
 		return nil, fmt.Errorf("unknown widget %s/%s", kind, typ)
 	}
-	if errs := ValidateWidgetSettings(strategy, q.Spec, defaultWidgetSettingFields, "", false); len(errs) > 0 {
+	if errs := ValidateWidgetSettings(strategy, q.Settings, false); len(errs) > 0 {
 		return nil, apperr.Validation(errs)
 	}
 	return strategy.Build(ctx, q)
@@ -154,37 +175,24 @@ func buildWidget[R dtos.WidgetResponse](ctx context.Context, r *WidgetStrategyRe
 	return resp, nil
 }
 
-// WidgetSettingFields maps each setting to its field name in one request.
-type WidgetSettingFields map[WidgetSetting]string
-
 // ValidateWidgetSettings reports required settings that are missing and, when
-// rejectUnused is set, settings that don't apply to the widget type. fieldPrefix is
-// prepended to the reported field (e.g. "cards[2].") but not to the message.
-func ValidateWidgetSettings(strategy WidgetStrategy, spec WidgetSpec, fields WidgetSettingFields, fieldPrefix string, rejectUnused bool) []apperr.FieldError {
+// rejectUnused is set, settings that don't apply to the widget type.
+func ValidateWidgetSettings(strategy WidgetStrategy, settings models.WidgetSettings, rejectUnused bool) []apperr.FieldError {
 	required := make(map[WidgetSetting]bool)
 	var errs []apperr.FieldError
 	for _, setting := range strategy.RequiredSettings() {
 		required[setting] = true
-		if spec.value(setting) == "" {
-			errs = append(errs, apperr.Field(fieldPrefix+fields[setting],
-				fmt.Sprintf("%s is required for %s %s", fields[setting], strategy.Type(), widgetNoun(strategy.Kind()))))
+		if field := widgetSettingFields[setting]; settingValue(settings, setting) == "" {
+			errs = append(errs, apperr.Field(field, fmt.Sprintf("%s is required for %s widgets", field, strategy.Type())))
 		}
 	}
 	if !rejectUnused {
 		return errs
 	}
 	for _, setting := range allWidgetSettings {
-		if !required[setting] && spec.value(setting) != "" {
-			errs = append(errs, apperr.Field(fieldPrefix+fields[setting],
-				fmt.Sprintf("%s must be empty for %s %s", fields[setting], strategy.Type(), widgetNoun(strategy.Kind()))))
+		if field := widgetSettingFields[setting]; !required[setting] && settingValue(settings, setting) != "" {
+			errs = append(errs, apperr.Field(field, fmt.Sprintf("%s must be empty for %s widgets", field, strategy.Type())))
 		}
 	}
 	return errs
-}
-
-func widgetNoun(kind WidgetKind) string {
-	if kind == WidgetKindOverviewCard {
-		return "cards"
-	}
-	return "graphs"
 }

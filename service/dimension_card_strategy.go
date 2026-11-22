@@ -25,14 +25,14 @@ func (*DimensionCardStrategy) RequiredSettings() []WidgetSetting {
 }
 
 func (s *DimensionCardStrategy) Build(ctx context.Context, q WidgetQuery) (dtos.WidgetResponse, error) {
-	rows, err := s.costQueries.TopDimensionValues(ctx, q.CustomerID, q.StartDate, q.EndDate, q.Spec.Dimension)
+	rows, err := s.costQueries.TopDimensionValues(ctx, q.CustomerID, q.StartDate, q.EndDate, q.Settings.Dimension)
 	if err != nil {
 		return nil, err
 	}
 
 	card := dtos.CostOverviewDimensionCardResponse{
 		CardType:            string(WidgetTypeDimensionCard),
-		Dimension:           q.Spec.Dimension,
+		Dimension:           q.Settings.Dimension,
 		DimensionValueCosts: make([]dtos.CostOverviewDimensionRow, len(rows)),
 	}
 	for i, row := range rows {
