@@ -41,12 +41,24 @@ func usageErrorf(format string, args ...any) error {
 
 const errCachedExceedsPrompt = "cached tokens exceed prompt tokens"
 
+type normalizer func(usage map[string]json.RawMessage) (NormalizedUsage, error)
+
+// normalizers is the single list of supported usage formats.
+var normalizers = map[string]normalizer{
+	FormatOpenAIChat: func(usage map[string]json.RawMessage) (NormalizedUsage, error) {
+		return normalizeOpenAI(usage, "prompt_tokens", "prompt_tokens_details", "completion_tokens", "completion_tokens_details")
+	},
+	FormatOpenAIResponses: func(usage map[string]json.RawMessage) (NormalizedUsage, error) {
+		return normalizeOpenAI(usage, "input_tokens", "input_tokens_details", "output_tokens", "output_tokens_details")
+	},
+	FormatAnthropic:  normalizeAnthropic,
+	FormatGemini:     normalizeGemini,
+	FormatNormalized: normalizeNormalized,
+}
+
 func IsValidFormat(format string) bool {
-	switch format {
-	case FormatOpenAIChat, FormatOpenAIResponses, FormatAnthropic, FormatGemini, FormatNormalized:
-		return true
-	}
-	return false
+	_, ok := normalizers[format]
+	return ok
 }
 
 // ParseUsage decodes the raw `usage` value, which must be a JSON object.
@@ -89,20 +101,11 @@ func DetectFormat(provider string, usage map[string]json.RawMessage) string {
 // Normalize converts a provider usage object into billing buckets.
 // All returned errors are *UsageError.
 func Normalize(format string, usage map[string]json.RawMessage) (NormalizedUsage, error) {
-	switch format {
-	case FormatOpenAIChat:
-		return normalizeOpenAI(usage, "prompt_tokens", "prompt_tokens_details", "completion_tokens", "completion_tokens_details")
-	case FormatOpenAIResponses:
-		return normalizeOpenAI(usage, "input_tokens", "input_tokens_details", "output_tokens", "output_tokens_details")
-	case FormatAnthropic:
-		return normalizeAnthropic(usage)
-	case FormatGemini:
-		return normalizeGemini(usage)
-	case FormatNormalized:
-		return normalizeNormalized(usage)
-	default:
+	normalize, ok := normalizers[format]
+	if !ok {
 		return NormalizedUsage{}, usageErrorf("unsupported usage_format %q", format)
 	}
+	return normalize(usage)
 }
 
 func normalizeOpenAI(usage map[string]json.RawMessage, inKey, inDetailsKey, outKey, outDetailsKey string) (NormalizedUsage, error) {
