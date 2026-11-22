@@ -5,10 +5,11 @@ import (
 	"testing"
 
 	"github.com/LLM-Meter/dashboard-backend/dtos"
+	"github.com/LLM-Meter/dashboard-backend/repository"
 )
 
 func TestBuildDimensionTimeseries(t *testing.T) {
-	rows := []dimRow{
+	rows := []repository.DailyDimensionCost{
 		{Date: "2026-11-01", Value: strPtr("chat"), Cost: 1},
 		{Date: "2026-11-01", Value: strPtr("search"), Cost: 5},
 		{Date: "2026-11-02", Value: nil},
@@ -49,7 +50,7 @@ func TestBuildDimensionTimeseries(t *testing.T) {
 }
 
 func TestBuildDimensionTimeseriesTiesByName(t *testing.T) {
-	rows := []dimRow{
+	rows := []repository.DailyDimensionCost{
 		{Date: "2026-11-01", Value: strPtr("b"), Cost: 2},
 		{Date: "2026-11-01", Value: strPtr("a"), Cost: 2},
 	}
@@ -60,7 +61,7 @@ func TestBuildDimensionTimeseriesTiesByName(t *testing.T) {
 }
 
 func TestBuildDimensionTimeseriesEmpty(t *testing.T) {
-	got := buildDimensionTimeseries([]dimRow{{Date: "2026-11-01"}}, []string{"x"})
+	got := buildDimensionTimeseries([]repository.DailyDimensionCost{{Date: "2026-11-01"}}, []string{"x"})
 	if len(got.CostTimeseries) != 1 || len(got.CostTimeseries[0].DimensionValues) != 1 ||
 		got.CostTimeseries[0].DimensionValues[0] != (dtos.DimensionValueCost{DimensionValue: "x"}) {
 		t.Errorf("got %+v", got)
