@@ -15,6 +15,10 @@ type AggregatorRepository interface {
 	CreateBulk(ctx context.Context, aggregators []*models.Aggregator) error
 	GetPossibleValues(ctx context.Context, customerID int64, dimension string) ([]string, error)
 	GetAll(ctx context.Context, customerID int64) ([]*models.Aggregator, error)
+	// DimensionValues returns, sorted and de-duplicated, up to limit values of the customer's
+	// aggregator name: those seen in daily_cost_aggregations over the last 90 UTC days plus
+	// the aggregator's possible_values.
+	DimensionValues(ctx context.Context, customerID int64, name string, limit int) ([]string, error)
 }
 
 type aggregatorRepository struct {
@@ -119,4 +123,41 @@ func (r *aggregatorRepository) GetAll(ctx context.Context, customerID int64) ([]
 		aggregators = append(aggregators, &aggregator)
 	}
 	return aggregators, nil
+}
+
+func (r *aggregatorRepository) DimensionValues(ctx context.Context, customerID int64, name string, limit int) ([]string, error) {
+	query := `
+		SELECT v FROM (
+			SELECT ca.aggregator_value AS v
+			FROM llm_meter.daily_cost_aggregations ca
+			WHERE ca.customer_id = $1::bigint
+			  AND ca.aggregator_name = $2::text
+			  AND ca.date >= (NOW() AT TIME ZONE 'UTC')::date - 89
+			UNION
+			SELECT unnest(a.possible_values)
+			FROM llm_meter.aggregators a
+			WHERE a.customer_id = $1::bigint AND a.name = $2::text
+		) s
+		WHERE v IS NOT NULL AND v <> ''
+		ORDER BY v
+		LIMIT $3
+	`
+	rows, err := r.db.Query(ctx, query, customerID, name, limit)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query dimension values: %w", err)
+	}
+	defer rows.Close()
+
+	values := []string{}
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, fmt.Errorf("failed to scan dimension value: %w", err)
+		}
+		values = append(values, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating dimension values: %w", err)
+	}
+	return values, nil
 }

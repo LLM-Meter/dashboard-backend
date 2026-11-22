@@ -26,6 +26,7 @@ func (dr *DashboardRouter) Routes() chi.Router {
 	r.Get("/models", dr.handler.GetLLMModels)
 	r.Get("/unpriced-models", dr.handler.GetUnpricedModels)
 	r.Get("/aggregators", dr.handler.GetAggregators)
+	r.Get("/aggregators/{name}/values", dr.handler.GetAggregatorValues)
 	r.Get("/widgets", dr.handler.GetWidgets)
 	r.Post("/widgets", dr.handler.CreateWidget)
 	r.Delete("/widgets/{id}", dr.handler.DeleteWidget)
