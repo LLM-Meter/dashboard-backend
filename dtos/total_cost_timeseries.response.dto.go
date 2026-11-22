@@ -5,6 +5,8 @@ type TotalCostTimeseriesResponse struct {
 	CostTimeseries []CostTimeseriesPoint `json:"cost_timeseries"`
 }
 
+func (TotalCostTimeseriesResponse) sealedWidget() {}
+
 // CostTimeseriesPoint is one date/cost pair in the timeseries.
 type CostTimeseriesPoint struct {
 	Date string  `json:"date"`

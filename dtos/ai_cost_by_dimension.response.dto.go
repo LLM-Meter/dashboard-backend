@@ -5,6 +5,8 @@ type AICostTimeseriesByDimensionResponse struct {
 	CostTimeseries []CostTimeseriesByDimensionDay `json:"cost_timeseries"`
 }
 
+func (AICostTimeseriesByDimensionResponse) sealedWidget() {}
+
 // CostTimeseriesByDimensionDay is one date with its dimension value costs.
 type CostTimeseriesByDimensionDay struct {
 	Date            string               `json:"date"`

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/LLM-Meter/dashboard-backend/apperr"
@@ -42,8 +41,7 @@ type DashboardService interface {
 }
 
 type dashboardService struct {
-	cardStrategies                    *CardStrategyRegistry
-	costQueryRepository               repository.CostQueryRepository
+	widgets                           *WidgetStrategyRegistry
 	aggregatorRepository              repository.AggregatorRepository
 	llmModelRepository                repository.LLMModelRepository
 	overviewCardRepository            repository.OverviewCardRepository
@@ -53,8 +51,7 @@ type dashboardService struct {
 }
 
 func NewDashboardService(
-	cardStrategies *CardStrategyRegistry,
-	costQueryRepository repository.CostQueryRepository,
+	widgets *WidgetStrategyRegistry,
 	aggregatorRepository repository.AggregatorRepository,
 	llmModelRepository repository.LLMModelRepository,
 	overviewCardRepository repository.OverviewCardRepository,
@@ -63,8 +60,7 @@ func NewDashboardService(
 	usageEventRepository repository.UsageEventRepository,
 ) DashboardService {
 	return &dashboardService{
-		cardStrategies:                    cardStrategies,
-		costQueryRepository:               costQueryRepository,
+		widgets:                           widgets,
 		aggregatorRepository:              aggregatorRepository,
 		llmModelRepository:                llmModelRepository,
 		overviewCardRepository:            overviewCardRepository,
@@ -79,12 +75,8 @@ func (s *dashboardService) GetCostOverview(ctx context.Context, customerID int64
 	g, ctx := errgroup.WithContext(ctx)
 	for i, card := range req.Cards {
 		g.Go(func() error {
-			strategy, ok := s.cardStrategies.Get(models.OverviewCardType(card.CardType))
-			if !ok {
-				return fmt.Errorf("invalid card type: %s", card.CardType)
-			}
 			var err error
-			cards[i], err = strategy.Build(ctx, CardQuery{
+			cards[i], err = buildWidget[dtos.CostOverviewCardResponse](ctx, s.widgets, WidgetKindOverviewCard, WidgetType(card.CardType), WidgetQuery{
 				CustomerID: customerID,
 				StartDate:  req.StartDate,
 				EndDate:    req.EndDate,
@@ -99,124 +91,30 @@ func (s *dashboardService) GetCostOverview(ctx context.Context, customerID int64
 	return &dtos.CostOverviewResponse{Cards: cards}, nil
 }
 
-// totalCostAggregatorName is the aggregator summed for total spend: every event carries
-// exactly one provider tag, so this row set sums to true total spend.
-const totalCostAggregatorName = "provider"
-
-func (s *dashboardService) GetTotalCostTimeseries(
-	ctx context.Context, customerID int64,
-	req *dtos.TotalCostTimeseriesRequest,
-) (*dtos.TotalCostTimeseriesResponse, error) {
-	days, err := s.costQueryRepository.DailyTotals(ctx, customerID, req.StartDate, req.EndDate, totalCostAggregatorName)
-	if err != nil {
-		return nil, err
-	}
-
-	response := dtos.TotalCostTimeseriesResponse{CostTimeseries: make([]dtos.CostTimeseriesPoint, len(days))}
-	for i, day := range days {
-		response.CostTimeseries[i] = dtos.CostTimeseriesPoint{Date: day.Date, Cost: day.Cost}
-	}
-	return &response, nil
-}
-
-func (s *dashboardService) GetAICostTimeseriesByDimension(
-	ctx context.Context, customerID int64,
-	req *dtos.AICostTimeseriesByDimensionRequest,
-) (*dtos.AICostTimeseriesByDimensionResponse, error) {
-	possibleValues, err := s.aggregatorRepository.GetPossibleValues(ctx, customerID, req.Dimension)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get possible values for dimension %s: %w", req.Dimension, err)
-	}
-
-	rows, err := s.costQueryRepository.DailyByDimension(ctx, customerID, req.StartDate, req.EndDate, req.Dimension)
-	if err != nil {
-		return nil, err
-	}
-
-	response := buildDimensionTimeseries(rows, possibleValues)
-	return &response, nil
-}
-
-// buildDimensionTimeseries expects rows ordered by date. Every day lists every value in the
-// same order: values with data by total cost desc (ties by name), then possibleValues not seen.
-func buildDimensionTimeseries(rows []repository.DailyDimensionCost, possibleValues []string) dtos.AICostTimeseriesByDimensionResponse {
-	var days []string
-	costByDayValue := make(map[string]map[string]float64)
-	totalByValue := make(map[string]float64)
-	for _, row := range rows {
-		if len(days) == 0 || days[len(days)-1] != row.Date {
-			days = append(days, row.Date)
-			costByDayValue[row.Date] = make(map[string]float64)
-		}
-		if row.Value == nil {
-			continue
-		}
-		costByDayValue[row.Date][*row.Value] += row.Cost
-		totalByValue[*row.Value] += row.Cost
-	}
-
-	values := make([]string, 0, len(totalByValue)+len(possibleValues))
-	for value := range totalByValue {
-		values = append(values, value)
-	}
-	sort.Slice(values, func(i, j int) bool {
-		if totalByValue[values[i]] != totalByValue[values[j]] {
-			return totalByValue[values[i]] > totalByValue[values[j]]
-		}
-		return values[i] < values[j]
+func (s *dashboardService) GetTotalCostTimeseries(ctx context.Context, customerID int64, req *dtos.TotalCostTimeseriesRequest) (*dtos.TotalCostTimeseriesResponse, error) {
+	return buildWidget[*dtos.TotalCostTimeseriesResponse](ctx, s.widgets, WidgetKindTimeseriesGraph, WidgetTypeTotalCostTimeseries, WidgetQuery{
+		CustomerID: customerID,
+		StartDate:  req.StartDate,
+		EndDate:    req.EndDate,
 	})
-	seen := make(map[string]bool, len(values))
-	for _, value := range values {
-		seen[value] = true
-	}
-	for _, value := range possibleValues {
-		if !seen[value] {
-			seen[value] = true
-			values = append(values, value)
-		}
-	}
+}
 
-	response := dtos.AICostTimeseriesByDimensionResponse{
-		CostTimeseries: make([]dtos.CostTimeseriesByDimensionDay, 0, len(days)),
-	}
-	for _, day := range days {
-		dayValues := make([]dtos.DimensionValueCost, len(values))
-		for i, value := range values {
-			dayValues[i] = dtos.DimensionValueCost{DimensionValue: value, Cost: costByDayValue[day][value]}
-		}
-		response.CostTimeseries = append(response.CostTimeseries, dtos.CostTimeseriesByDimensionDay{
-			Date:            day,
-			DimensionValues: dayValues,
-		})
-	}
-	return response
+func (s *dashboardService) GetAICostTimeseriesByDimension(ctx context.Context, customerID int64, req *dtos.AICostTimeseriesByDimensionRequest) (*dtos.AICostTimeseriesByDimensionResponse, error) {
+	return buildWidget[*dtos.AICostTimeseriesByDimensionResponse](ctx, s.widgets, WidgetKindTimeseriesGraph, WidgetTypeDimensionTimeseries, WidgetQuery{
+		CustomerID: customerID,
+		StartDate:  req.StartDate,
+		EndDate:    req.EndDate,
+		Spec:       WidgetSpec{Dimension: req.Dimension},
+	})
 }
 
 func (s *dashboardService) GetTotalAICostByDimension(ctx context.Context, customerID int64, req *dtos.TotalAICostByDimensionRequest) (*dtos.TotalAICostByDimensionResponse, error) {
-	possibleValues, err := s.aggregatorRepository.GetPossibleValues(ctx, customerID, req.Dimension)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get possible values for dimension %s: %w", req.Dimension, err)
-	}
-
-	totals, err := s.costQueryRepository.TotalsByDimension(ctx, customerID, req.StartDate, req.EndDate, req.Dimension)
-	if err != nil {
-		return nil, err
-	}
-
-	response := dtos.TotalAICostByDimensionResponse{TotalCost: make([]dtos.TotalCostByDimensionRow, 0, len(totals)+len(possibleValues))}
-	seen := make(map[string]bool, len(totals))
-	for _, total := range totals {
-		seen[total.Value] = true
-		response.TotalCost = append(response.TotalCost, dtos.TotalCostByDimensionRow{DimensionValue: total.Value, TotalCost: total.Cost})
-	}
-
-	for _, value := range possibleValues {
-		if !seen[value] {
-			seen[value] = true
-			response.TotalCost = append(response.TotalCost, dtos.TotalCostByDimensionRow{DimensionValue: value})
-		}
-	}
-	return &response, nil
+	return buildWidget[*dtos.TotalAICostByDimensionResponse](ctx, s.widgets, WidgetKindTopCostByDimensionGraph, WidgetTypeTopCostByDimension, WidgetQuery{
+		CustomerID: customerID,
+		StartDate:  req.StartDate,
+		EndDate:    req.EndDate,
+		Spec:       WidgetSpec{Dimension: req.Dimension},
+	})
 }
 
 func (s *dashboardService) GetLLMModels(ctx context.Context, customerID int64) (*dtos.GetLLMModelsResponse, error) {
@@ -275,35 +173,8 @@ func trimmedOrNil(s *string, lower bool) *string {
 	return &v
 }
 
-// overviewCardSettingFields names card settings as CreateOverviewCardRequest does.
-var overviewCardSettingFields = CardSettingFields{
-	CardSettingProvider:  "provider_name",
-	CardSettingDimension: "group_by_dimension",
-}
-
-func (s *dashboardService) validateOverviewCard(req *dtos.CreateOverviewCardRequest) (providerName, groupBy *string, err error) {
-	strategy, ok := s.cardStrategies.Get(req.CardType)
-	if !ok {
-		return nil, nil, apperr.Validation(s.cardStrategies.ValidateType("CardType", req.CardType))
-	}
-	providerName = trimmedOrNil(req.ProviderName, true)
-	groupBy = trimmedOrNil(req.GroupByDimension, false)
-	spec := CardSpec{Provider: deref(providerName), Dimension: deref(groupBy)}
-	if errs := ValidateCardSettings(strategy, spec, overviewCardSettingFields, "", true); len(errs) > 0 {
-		return nil, nil, apperr.Validation(errs)
-	}
-	return providerName, groupBy, nil
-}
-
-func deref(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
-}
-
 func (s *dashboardService) CreateOverviewCard(ctx context.Context, customerID int64, req *dtos.CreateOverviewCardRequest) (*dtos.CreateOverviewCardResponse, error) {
-	providerName, groupBy, err := s.validateOverviewCard(req)
+	providerName, groupBy, err := s.widgets.validateOverviewCard(req)
 	if err != nil {
 		return nil, err
 	}

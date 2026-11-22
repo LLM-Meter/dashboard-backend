@@ -5,7 +5,6 @@ import (
 	"math"
 
 	"github.com/LLM-Meter/dashboard-backend/dtos"
-	"github.com/LLM-Meter/dashboard-backend/models"
 	"github.com/LLM-Meter/dashboard-backend/repository"
 )
 
@@ -18,13 +17,15 @@ func NewProviderCardStrategy(costQueries repository.CostQueryRepository) *Provid
 	return &ProviderCardStrategy{costQueries: costQueries}
 }
 
-func (*ProviderCardStrategy) Type() models.OverviewCardType { return models.OverviewCardTypeProvider }
+func (*ProviderCardStrategy) Kind() WidgetKind { return WidgetKindOverviewCard }
 
-func (*ProviderCardStrategy) RequiredSettings() []CardSetting {
-	return []CardSetting{CardSettingProvider}
+func (*ProviderCardStrategy) Type() WidgetType { return WidgetTypeProviderCard }
+
+func (*ProviderCardStrategy) RequiredSettings() []WidgetSetting {
+	return []WidgetSetting{WidgetSettingProvider}
 }
 
-func (s *ProviderCardStrategy) Build(ctx context.Context, q CardQuery) (dtos.CostOverviewCardResponse, error) {
+func (s *ProviderCardStrategy) Build(ctx context.Context, q WidgetQuery) (dtos.WidgetResponse, error) {
 	summary, err := s.costQueries.ProviderSummary(ctx, q.CustomerID, q.StartDate, q.EndDate, q.Spec.Provider)
 	if err != nil {
 		return nil, err
@@ -39,7 +40,7 @@ func (s *ProviderCardStrategy) Build(ctx context.Context, q CardQuery) (dtos.Cos
 		}
 	}
 	return dtos.CostOverviewProviderCardResponse{
-		CardType:            string(models.OverviewCardTypeProvider),
+		CardType:            string(WidgetTypeProviderCard),
 		ProviderID:          q.Spec.Provider,
 		TotalCost:           summary.TotalCost,
 		DeltaFromLastPeriod: summary.Delta,

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"reflect"
 	"testing"
 
@@ -9,35 +10,77 @@ import (
 	"github.com/LLM-Meter/dashboard-backend/models"
 )
 
-func testCardStrategies() *CardStrategyRegistry {
-	return NewCardStrategyRegistry(NewProviderCardStrategy(nil), NewDimensionCardStrategy(nil))
+func testWidgets() *WidgetStrategyRegistry {
+	return NewWidgetStrategyRegistry(
+		NewProviderCardStrategy(nil),
+		NewDimensionCardStrategy(nil),
+		NewTotalCostTimeseriesStrategy(nil),
+		NewDimensionTimeseriesStrategy(nil, nil),
+		NewTopCostByDimensionStrategy(nil, nil),
+	)
 }
 
-func TestCardStrategyRegistryValidateType(t *testing.T) {
-	r := testCardStrategies()
-	if errs := r.ValidateType("CardType", models.OverviewCardTypeDimension); errs != nil {
+func TestWidgetStrategyRegistryValidateType(t *testing.T) {
+	r := testWidgets()
+	if errs := r.ValidateType(WidgetKindOverviewCard, "CardType", WidgetType(models.OverviewCardTypeDimension)); errs != nil {
 		t.Fatalf("known type: got %v", errs)
 	}
-	if errs := r.ValidateType("CardType", ""); errs != nil {
+	if errs := r.ValidateType(WidgetKindOverviewCard, "CardType", ""); errs != nil {
 		t.Fatalf("empty type is left to the required tag: got %v", errs)
 	}
 	want := []apperr.FieldError{{Field: "CardType", Message: "CardType must be one of: provider dimension"}}
-	if got := r.ValidateType("CardType", "pie"); !reflect.DeepEqual(got, want) {
+	if got := r.ValidateType(WidgetKindOverviewCard, "CardType", "pie"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if got := r.ValidateType(WidgetKindOverviewCard, "CardType", WidgetTypeTopCostByDimension); !reflect.DeepEqual(got, want) {
+		t.Fatalf("graph types must not be valid card types: got %v", got)
+	}
+	want = []apperr.FieldError{{Field: "type", Message: "type must be one of: total_cost by_dimension"}}
+	if got := r.ValidateType(WidgetKindTimeseriesGraph, "type", "provider"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 
-func TestCardStrategyRegistryRejectsDuplicates(t *testing.T) {
+func TestWidgetStrategyRegistryBuild(t *testing.T) {
+	r := testWidgets()
+	ctx := context.Background()
+
+	if _, err := r.Build(ctx, WidgetKindOverviewCard, "pie", WidgetQuery{}); err == nil {
+		t.Fatal("expected error for unknown widget")
+	}
+
+	_, err := r.Build(ctx, WidgetKindTopCostByDimensionGraph, WidgetTypeTopCostByDimension, WidgetQuery{})
+	appErr, ok := apperr.As(err)
+	want := []apperr.FieldError{{Field: "dimension", Message: "dimension is required for top_cost_by_dimension graphs"}}
+	if !ok || !reflect.DeepEqual(appErr.Fields, want) {
+		t.Fatalf("missing setting: got %v, want %v", err, want)
+	}
+
+	if _, err := buildWidget[*dtos.TotalCostTimeseriesResponse](ctx, NewWidgetStrategyRegistry(stubWidgetStrategy{}), WidgetKindTimeseriesGraph, WidgetTypeTotalCostTimeseries, WidgetQuery{}); err == nil {
+		t.Fatal("expected error when a strategy builds the wrong response type")
+	}
+}
+
+type stubWidgetStrategy struct{}
+
+func (stubWidgetStrategy) Kind() WidgetKind                  { return WidgetKindTimeseriesGraph }
+func (stubWidgetStrategy) Type() WidgetType                  { return WidgetTypeTotalCostTimeseries }
+func (stubWidgetStrategy) RequiredSettings() []WidgetSetting { return nil }
+func (stubWidgetStrategy) Build(context.Context, WidgetQuery) (dtos.WidgetResponse, error) {
+	return &dtos.TotalAICostByDimensionResponse{}, nil
+}
+
+func TestWidgetStrategyRegistryRejectsDuplicates(t *testing.T) {
 	defer func() {
 		if recover() == nil {
 			t.Fatal("expected panic for duplicate card type")
 		}
 	}()
-	NewCardStrategyRegistry(NewProviderCardStrategy(nil), NewProviderCardStrategy(nil))
+	NewWidgetStrategyRegistry(NewProviderCardStrategy(nil), NewProviderCardStrategy(nil))
 }
 
 func TestValidateCostOverviewCards(t *testing.T) {
-	got := testCardStrategies().ValidateCostOverviewCards([]dtos.CostOverviewCard{
+	got := testWidgets().ValidateCostOverviewCards([]dtos.CostOverviewCard{
 		{CardType: "provider"},
 		{CardType: "dimension", ProviderName: "openai"},
 		{CardType: "pie"},
@@ -54,7 +97,7 @@ func TestValidateCostOverviewCards(t *testing.T) {
 }
 
 func TestValidateOverviewCard(t *testing.T) {
-	s := &dashboardService{cardStrategies: testCardStrategies()}
+	r := testWidgets()
 	str := func(v string) *string { return &v }
 
 	tests := []struct {
@@ -98,7 +141,7 @@ func TestValidateOverviewCard(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			provider, groupBy, err := s.validateOverviewCard(&tt.req)
+			provider, groupBy, err := r.validateOverviewCard(&tt.req)
 			if tt.wantErrs != nil {
 				appErr, ok := apperr.As(err)
 				if !ok || !reflect.DeepEqual(appErr.Fields, tt.wantErrs) {

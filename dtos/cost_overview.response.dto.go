@@ -8,6 +8,7 @@ type CostOverviewResponse struct {
 // CostOverviewCardResponse is implemented by provider and dimension cards.
 // Use CostOverviewProviderCardResponse or CostOverviewDimensionCardResponse when building the slice.
 type CostOverviewCardResponse interface {
+	WidgetResponse
 	sealedCostOverviewCard()
 }
 
@@ -22,6 +23,7 @@ type CostOverviewProviderCardResponse struct {
 }
 
 func (CostOverviewProviderCardResponse) sealedCostOverviewCard() {}
+func (CostOverviewProviderCardResponse) sealedWidget()           {}
 
 // CostOverviewDimensionCardResponse is a dimension card: costs by dimension value.
 type CostOverviewDimensionCardResponse struct {
@@ -31,6 +33,7 @@ type CostOverviewDimensionCardResponse struct {
 }
 
 func (CostOverviewDimensionCardResponse) sealedCostOverviewCard() {}
+func (CostOverviewDimensionCardResponse) sealedWidget()           {}
 
 // CostOverviewModelCost is one row in provider card model breakdown.
 type CostOverviewModelCost struct {

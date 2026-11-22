@@ -13,12 +13,12 @@ import (
 var errCardCount = apperr.Invalid("Cards must be between 1 and 5")
 
 type DashboardHandler struct {
-	service        service.DashboardService
-	cardStrategies *service.CardStrategyRegistry
+	service service.DashboardService
+	widgets *service.WidgetStrategyRegistry
 }
 
-func NewDashboardHandler(service service.DashboardService, cardStrategies *service.CardStrategyRegistry) *DashboardHandler {
-	return &DashboardHandler{service: service, cardStrategies: cardStrategies}
+func NewDashboardHandler(service service.DashboardService, widgets *service.WidgetStrategyRegistry) *DashboardHandler {
+	return &DashboardHandler{service: service, widgets: widgets}
 }
 
 func (h *DashboardHandler) GetCostOverview(w http.ResponseWriter, r *http.Request) {
@@ -32,7 +32,7 @@ func (h *DashboardHandler) GetCostOverview(w http.ResponseWriter, r *http.Reques
 
 	errs := validateDateRange(req.StartDate, req.EndDate)
 	errs = append(errs, fieldErrors(&req)...)
-	errs = append(errs, h.cardStrategies.ValidateCostOverviewCards(req.Cards)...)
+	errs = append(errs, h.widgets.ValidateCostOverviewCards(req.Cards)...)
 	if len(errs) > 0 {
 		response.Error(w, r, apperr.Validation(errs))
 		return
@@ -150,7 +150,7 @@ func (h *DashboardHandler) CreateOverviewCard(w http.ResponseWriter, r *http.Req
 		response.Error(w, r, err)
 		return
 	}
-	errs := h.cardStrategies.ValidateType("CardType", req.CardType)
+	errs := h.widgets.ValidateType(service.WidgetKindOverviewCard, "CardType", service.WidgetType(req.CardType))
 	if errs = append(errs, fieldErrors(&req)...); len(errs) > 0 {
 		response.Error(w, r, apperr.Validation(errs))
 		return
