@@ -56,7 +56,7 @@ func fieldErrors(s any) []apperr.FieldError {
 
 func pathID(r *http.Request) (int64, error) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-	if err != nil {
+	if err != nil || id < 1 {
 		return 0, errInvalidID
 	}
 	return id, nil

@@ -16,6 +16,7 @@ type Router struct {
 	customerRouter   *CustomerRouter
 	usageEventRouter *UsageEventRouter
 	dashboardRouter  *DashboardRouter
+	alertRouter      *AlertRouter
 	adminRouter      *AdminRouter
 	config           *config.Config
 	logger           *slog.Logger
@@ -26,6 +27,7 @@ func NewRouter(
 	customerRouter *CustomerRouter,
 	usageEventRouter *UsageEventRouter,
 	dashboardRouter *DashboardRouter,
+	alertRouter *AlertRouter,
 	adminRouter *AdminRouter,
 	config *config.Config,
 	logger *slog.Logger,
@@ -35,6 +37,7 @@ func NewRouter(
 		customerRouter:   customerRouter,
 		usageEventRouter: usageEventRouter,
 		dashboardRouter:  dashboardRouter,
+		alertRouter:      alertRouter,
 		adminRouter:      adminRouter,
 		config:           config,
 		logger:           logger,
@@ -70,6 +73,7 @@ func (router *Router) Setup() *chi.Mux {
 			r.Mount("/auth", router.authRouter.Routes())
 			r.Mount("/customers", router.customerRouter.Routes())
 			r.Mount("/dashboard", router.dashboardRouter.Routes())
+			r.Mount("/alerts", router.alertRouter.Routes())
 			r.Mount("/admin", router.adminRouter.Routes())
 		})
 	})

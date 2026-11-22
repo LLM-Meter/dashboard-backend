@@ -1,10 +1,14 @@
 package handler
 
 import (
+	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/LLM-Meter/dashboard-backend/apperr"
+	"github.com/LLM-Meter/dashboard-backend/models"
+	"github.com/LLM-Meter/dashboard-backend/repository"
 )
 
 const (
@@ -40,6 +44,45 @@ func validateDateRange(start, end string) []apperr.FieldError {
 		return []apperr.FieldError{{Field: "end_date", Message: "date range must be at most 366 days"}}
 	}
 	return nil
+}
+
+const (
+	defaultAlertListLimit = 50
+	maxAlertListLimit     = 200
+)
+
+// parseAlertListFilter reads status (open, resolved or all), limit and before_id from the query string.
+func parseAlertListFilter(r *http.Request) (repository.AlertListFilter, []apperr.FieldError) {
+	q := r.URL.Query()
+	f := repository.AlertListFilter{Limit: defaultAlertListLimit}
+	var errs []apperr.FieldError
+
+	switch status := models.AlertStatus(q.Get("status")); status {
+	case "", "all":
+	case models.AlertStatusOpen, models.AlertStatusResolved:
+		f.Status = &status
+	default:
+		errs = append(errs, apperr.Field("status", "status must be one of: open resolved all"))
+	}
+
+	if v := q.Get("limit"); v != "" {
+		limit, err := strconv.Atoi(v)
+		if err != nil || limit < 1 || limit > maxAlertListLimit {
+			errs = append(errs, apperr.Field("limit", fmt.Sprintf("limit must be between 1 and %d", maxAlertListLimit)))
+		} else {
+			f.Limit = limit
+		}
+	}
+
+	if v := q.Get("before_id"); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id < 1 {
+			errs = append(errs, apperr.Field("before_id", "before_id must be a positive integer"))
+		} else {
+			f.BeforeID = &id
+		}
+	}
+	return f, errs
 }
 
 func parseDimension(r *http.Request) (string, []apperr.FieldError) {
