@@ -10,6 +10,7 @@ You can stop reading at any level and still have a correct (just less detailed) 
 - **Level 5** — Following one event through the whole system
 - **Level 6** — The SQL queries, explained line by line
 - **Level 7** — Background housekeeping (partitions and retention)
+- **Cost alerts** — alert rules, alerts, and when they are evaluated
 - **Glossary**
 - **Known problems and planned changes**
 
@@ -125,6 +126,8 @@ flowchart TB
 | **Aggregation fanout** | Periodic job. Every N minutes it puts one "aggregate this customer" job per customer into the queue | `jobs/aggregation.go` |
 | **Aggregation worker** | Runs one job: adds up one customer's new events into daily totals | `jobs/aggregation.go`, SQL in `repository/aggregation.repository.go` |
 | **Partition maintenance** | Monthly periodic job: creates next months' tables and deletes expired ones | `jobs/maintenance.go`, `service/partition_maintenance.service.go` |
+| **Alert evaluation** | Queued by the aggregation worker (same transaction) for every customer with new spend; checks that customer's alert rules | `jobs/alerts.go`, `service/alert.service.go` |
+| **Alert period rollover** | Daily periodic job (00:05 UTC): closes alerts whose day/week/month has ended | `jobs/alerts.go` |
 | **PostgreSQL** | Stores everything, in a schema (folder) called `llm_meter` | `migrations/init_schema.sql` |
 
 All Go parts run inside **one program** (`main.go` starts them all). That keeps deployment simple.
@@ -143,7 +146,7 @@ flowchart LR
 
 ## Level 4 — The database tables
 
-There are 11 tables. Don't try to remember them all — they fall into 6 groups.
+There are 13 tables. Don't try to remember them all — they fall into 7 groups.
 
 ```mermaid
 flowchart TB
@@ -167,6 +170,10 @@ flowchart TB
     subgraph G6["Group 6 - Dashboard layout"]
         dashboard_widgets
     end
+    subgraph G7["Group 7 - Cost alerts"]
+        alert_rules
+        alerts
+    end
 ```
 
 How they connect:
@@ -178,6 +185,8 @@ erDiagram
     customers ||--o{ daily_cost_aggregations : "has totals"
     customers ||--|| aggregation_watermark : "has one bookmark"
     customers ||--o{ dashboard_widgets : "saved cards and charts"
+    customers ||--o{ alert_rules : "configures"
+    alert_rules ||--o{ alerts : "fires (once per period)"
     aggregators ||--o{ daily_cost_aggregations : "describes"
     llm_model ||..o{ usage_events : "prices (looked up, no FK)"
 ```
@@ -327,6 +336,24 @@ declares which settings it needs and builds the widget's numbers.
 |---|---|---|---|---|---|---|
 | 1 | 7 | overview_card | provider | OpenAI total spend | {"provider": "openai"} | 0 |
 | 2 | 7 | timeseries_graph | by_dimension | Cost by Feature | {"dimension": "feature"} | 0 |
+
+### Group 7 — cost alert tables
+
+- `alert_rules` — one row per condition a customer configured, e.g. "critical when monthly spend reaches 80% of
+$1,000". `type` picks the `AlertRuleStrategy` (`budget_percent`, `spend_amount`, `cost_spike`); `settings` holds
+that type's inputs plus an optional scope (`{"dimension": "provider", "value": "openai"}`); `period` is `day`,
+`week` (Monday–Sunday) or `month`, all UTC. Max 50 per customer.
+- `alerts` — one row per firing of a rule. `UNIQUE (rule_id, period_start)` makes a rule fire at most once per
+period. `title`, `message` and `severity` are copied from the rule when it fires; `status` goes `open` →
+`resolved` (never back) with a `resolved_reason`. Deleting a rule deletes its alerts.
+
+| id | customer_id | name | type | severity | period | settings | enabled |
+|---|---|---|---|---|---|---|---|
+| 7 | 7 | 80% of monthly budget | budget_percent | critical | month | {"budget_amount": 1000, "percent": 80} | true |
+
+| id | rule_id | message | status | period_start | observed_value | threshold_value | resolved_reason |
+|---|---|---|---|---|---|---|---|
+| 31 | 7 | Spent $812.40 of $1000.00 monthly budget (81%). | open | 2026-11-01 | 812.4 | 800 | NULL |
 
 ### River's own tables
 
@@ -1112,8 +1139,75 @@ Raw events are kept for less time than summaries because they're much bigger, an
 | Fanout job queues aggregation jobs | every 120 min (1 min in Docker dev), and once at startup | `JOB_CREATOR_INTERVAL_MINUTES` |
 | Workers run jobs | as soon as jobs exist, up to 10 at once | `jobs/river.go` (`MaxWorkers: 10`) |
 | Maintenance (partitions) | monthly | `MAINTENANCE_SCHEDULE_DAY`, `MAINTENANCE_SCHEDULE_HOUR` |
+| Alert evaluation | after each aggregation that found new events (at most once per customer per interval) | `JOB_CREATOR_INTERVAL_MINUTES` |
+| Alert period rollover | daily at 00:05 UTC, and once at startup | `jobs/river.go` |
 
 So with default settings the dashboard can be **up to ~2 hours behind**. In dev it's about a minute.
+
+---
+
+## Cost alerts
+
+Customers configure **alert rules** ("critical when monthly spend reaches 80% of $1,000"). When a rule's condition
+is true, the system creates an **alert** for the current period. Rules and alerts live in `alert_rules` and
+`alerts` (Group 7 above). Notifications (email, Slack) are not part of v1; alerts are shown in the dashboard.
+
+### Rule types
+
+| `type` | Settings | Period | Fires when |
+|---|---|---|---|
+| `budget_percent` | `budget_amount`, `percent` | day / week / month | spend in the period ≥ `budget_amount × percent / 100` |
+| `spend_amount` | `amount` | day / week / month | spend in the period ≥ `amount` |
+| `cost_spike` | `percent`, `min_daily_cost` (default 1) | always day | 7-day daily average > 0, today ≥ `min_daily_cost` and today ≥ average × (1 + percent/100) |
+
+Spend comes from `daily_cost_aggregations`. Each event is counted once per tag there, so unscoped rules sum the
+`provider` rows only (every event has exactly one provider); scoped rules sum the rows of their
+`dimension = value`. Each type is one `AlertRuleStrategy` (`service/*_alert_strategy.go`) registered in `main.go`.
+
+### When rules are evaluated
+
+```
+River periodic fanout (every JOB_CREATOR_INTERVAL_MINUTES, default 120)
+  └─ AggregationArgs{customer} ─► AggregationWorker.Work
+        repo.AggregateCustomer(ctx, id, onAggregated)       (one REPEATABLE READ transaction)
+          1. roll up new events, advance watermark
+          2. if ≥1 event was aggregated → onAggregated(tx) → for each AggregationListener:
+               AlertEvaluationListener.OnCustomerAggregated(ctx, tx, id)
+                 └─ river InsertTx(tx, AlertEvaluationArgs{id})   (same transaction)
+          3. COMMIT  (aggregation + queued alert job commit together, or neither)
+  └─ AlertEvaluationArgs{customer} ─► AlertEvaluationWorker.Work ─► AlertService.EvaluateCustomer(ctx, id, now)
+
+River periodic, daily 00:05 UTC (and on start)
+  └─ AlertPeriodRolloverArgs ─► AlertPeriodRolloverWorker ─► AlertService.ResolveEndedPeriods(ctx, now)
+```
+
+- **Why River jobs:** goroutines lose work on a crash and have no retry; Postgres LISTEN/NOTIFY is not durable and
+  reaches every server; a message broker is extra infrastructure. River jobs are durable and retried, and
+  `InsertTx` makes "aggregation finished" part of the aggregation's own transaction.
+- **Decoupled:** aggregation only knows the `AggregationListener` interface, not alerts. A failing evaluation
+  retries only the alert job, never the aggregation.
+- **Latency:** an alert fires up to one aggregation interval after the spend is ingested (default 120 minutes),
+  plus the aggregation's 30-second safety lag. Creating or editing a rule evaluates it immediately.
+- **Rollover:** a customer with no new spend after midnight is never evaluated, so the daily rollover job closes
+  last period's alerts.
+
+### State machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> open: condition true, no alert yet for this period
+    open --> resolved: manual (user clicked Resolve)
+    open --> resolved: period_ended (day/week/month rolled over)
+    open --> resolved: condition_cleared (re-check no longer matches, e.g. budget raised)
+    open --> resolved: rule_disabled (user disabled the rule)
+    resolved --> [*]
+```
+
+On every evaluation of a rule, for each of its open alerts: an alert from another period is resolved with
+`period_ended`; an alert of the current period whose condition is now false is resolved with `condition_cleared`.
+Then, if the condition is true, an alert is inserted for the current period (`ON CONFLICT DO NOTHING`), so a rule
+fires at most once per period: a manually resolved November alert stays quiet until December. No locks are
+needed: inserts are idempotent and resolves only touch `status = 'open'` rows.
 
 ---
 
@@ -1132,6 +1226,7 @@ So with default settings the dashboard can be **up to ~2 hours behind**. In dev 
 | **Transaction** | A group of DB changes that all succeed or all fail (`BEGIN ... COMMIT`) |
 | **River** | The job-queue library; keeps jobs in Postgres |
 | **Delta** | % change versus the previous period |
+| **Alert rule / alert** | A condition a customer configured / one firing of it for one period |
 
 ---
 

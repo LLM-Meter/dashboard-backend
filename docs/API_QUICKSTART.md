@@ -332,6 +332,69 @@ when that period had no spend.
 
 ---
 
+## Step 4: Cost Alerts
+
+An **alert rule** is a condition on spend; an **alert** is one firing of a rule. A rule fires at most once
+per period (`day`, `week` Monday–Sunday, or `month`, all UTC). Rules are checked after every aggregation
+that found new spend (so up to one aggregation interval after ingestion) and immediately when created or
+edited. All endpoints need a session token; full request/response examples are in `api-contracts/alerts.js`.
+
+| Method & path | Success | Errors |
+|---|---|---|
+| `GET /api/v1/alerts/rules` | 200 `{"rules": [...]}` ordered by id | — |
+| `POST /api/v1/alerts/rules` | 201 `{"rule": {...}}` | 400 validation; 409 `You can have at most 50 alert rules` |
+| `PUT /api/v1/alerts/rules/{id}` (full replace) | 200 `{"rule": {...}}` | 400 validation / `Invalid ID`; 404 `Alert rule not found` |
+| `DELETE /api/v1/alerts/rules/{id}` (also deletes its alerts) | 204 | 400 `Invalid ID`; 404 `Alert rule not found` |
+| `GET /api/v1/alerts?status=&limit=&before_id=` | 200 `{"alerts": [...], "next_cursor": id \| null}` newest first | 400 on bad query params |
+| `GET /api/v1/alerts/summary` | 200 counts | — |
+| `POST /api/v1/alerts/{id}/resolve` | 200 `{"alert": {...}}` | 400 `Invalid ID`; 404 `Alert not found`; 409 `Alert is already resolved` |
+
+Rule types and their `settings` (unlisted settings must be empty):
+
+| type | required | optional | period |
+|---|---|---|---|
+| `budget_percent` | `budget_amount` (0 < x ≤ 1e9), `percent` (0 < x ≤ 1000) | `dimension` + `value` | `day`/`week`/`month` |
+| `spend_amount` | `amount` (0 < x ≤ 1e9) | `dimension` + `value` | `day`/`week`/`month` |
+| `cost_spike` | `percent` (0 < x ≤ 10000) | `min_daily_cost` (default 1), `dimension` + `value` | omit or `day` |
+
+`dimension` must be one of your aggregator names (see `GET /api/v1/dashboard/aggregators`); without it, a rule
+watches all spend.
+
+```bash
+# 80% of a $1,000 monthly budget
+curl -X POST http://localhost:8080/api/v1/alerts/rules \
+  -H "Authorization: Bearer YOUR_SESSION_TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "80% of monthly budget", "type": "budget_percent", "severity": "critical", "period": "month",
+       "settings": {"budget_amount": 1000, "percent": 80}}'
+
+# OpenAI daily spike over 35% (period defaults to day, min_daily_cost to 1, provider is lowercased)
+curl -X POST http://localhost:8080/api/v1/alerts/rules \
+  -H "Authorization: Bearer YOUR_SESSION_TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "OpenAI daily spike over 35%", "type": "cost_spike", "severity": "warning",
+       "settings": {"percent": 35, "dimension": "provider", "value": "OpenAI"}}'
+
+# Disable a rule (PUT is a full replace; this also resolves its open alerts with reason rule_disabled)
+curl -X PUT http://localhost:8080/api/v1/alerts/rules/7 \
+  -H "Authorization: Bearer YOUR_SESSION_TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "80% of monthly budget", "type": "budget_percent", "severity": "critical", "period": "month",
+       "enabled": false, "settings": {"budget_amount": 1000, "percent": 80}}'
+
+# Open alerts, two per page; pass next_cursor as before_id for the next page
+curl "http://localhost:8080/api/v1/alerts?status=open&limit=2" -H "Authorization: Bearer YOUR_SESSION_TOKEN"
+curl "http://localhost:8080/api/v1/alerts?status=open&limit=2&before_id=29" -H "Authorization: Bearer YOUR_SESSION_TOKEN"
+
+# Counts for the summary cards
+curl http://localhost:8080/api/v1/alerts/summary -H "Authorization: Bearer YOUR_SESSION_TOKEN"
+
+# Resolve an alert (no body). Resolving again is 409; another customer's alert is 404.
+curl -X POST http://localhost:8080/api/v1/alerts/31/resolve -H "Authorization: Bearer YOUR_SESSION_TOKEN"
+```
+
+An open alert also resolves by itself when its period ends (`period_ended`), when a re-check no longer
+matches, e.g. after raising the budget (`condition_cleared`), or when its rule is disabled (`rule_disabled`).
+
+---
+
 ## Supported Models
 
 Prices (USD per 1M tokens) are seeded from `migrations/seed_data.sql` and managed through the admin
@@ -431,6 +494,6 @@ Use `GET /api/v1/dashboard/unpriced-models` to find them.
 ## Next Steps
 
 - View aggregated costs in the dashboard
-- Set up alerts for high-cost operations
+- Set up cost alerts (Step 4) for budgets, spend limits and spikes
 - Analyze usage patterns by team, project, or model
 - Optimize your LLM usage based on cost insights
